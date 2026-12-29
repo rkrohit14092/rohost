@@ -35,6 +35,12 @@ INSTALL_HINT = ("Playwright is not installed, so Rohost cannot open "
                 'pip install "rohost[browser]"\n'
                 "playwright install chromium\n"
                 "```")
+CHROMIUM_HINT = ("Playwright is installed but its Chromium browser is "
+                 "not, so Rohost cannot open the browser yet. "
+                 "Install it, then restart Rohost:\n"
+                 "```\n"
+                 "playwright install chromium\n"
+                 "```")
 
 _MAX_ACTIONS = 50
 
@@ -57,6 +63,60 @@ def available() -> bool:
     return _playwright() is not None
 
 
+_readiness_cache: dict | None = None
+
+
+def readiness(force: bool = False) -> dict:
+    """Can the browser actually open? Playwright package AND Chromium.
+
+    `available()` only proves the Python package imports; the common
+    corporate-machine failure is the package present but the Chromium
+    download missing, which used to fail silently at launch time.
+    Cached: probing starts the Playwright driver briefly.
+    """
+    global _readiness_cache
+    if _readiness_cache is not None and not force:
+        return dict(_readiness_cache)
+    result = {"playwright": False, "chromium": False, "ready": False,
+              "detail": "", "fix": [], "hint": INSTALL_HINT}
+    sync_playwright = _playwright()
+    if sync_playwright is None:
+        result["detail"] = "Playwright package is not installed."
+        result["fix"] = ['pip install "rohost[browser]"',
+                         "playwright install chromium"]
+    else:
+        result["playwright"] = True
+        try:
+            with sync_playwright() as pw:
+                exe = pw.chromium.executable_path
+            if exe and Path(exe).exists():
+                result.update(chromium=True, ready=True, hint=None,
+                              detail=f"Chromium ready ({exe}).")
+            else:
+                result.update(detail="Chromium is not downloaded yet "
+                              f"(expected at {exe}).",
+                              fix=["playwright install chromium"],
+                              hint=CHROMIUM_HINT)
+        except Exception as e:  # noqa: BLE001 — report, never crash UI
+            result.update(detail=f"Playwright check failed: {e}",
+                          fix=["playwright install chromium"],
+                          hint=CHROMIUM_HINT)
+    _readiness_cache = result
+    return dict(result)
+
+
+def log_readiness() -> dict:
+    """Startup line so a broken browser is visible immediately."""
+    r = readiness()
+    if r["ready"]:
+        log("browser", "ready — Playwright + Chromium installed")
+    else:
+        log("browser", "NOT READY — " + r["detail"]
+            + " Fix: " + " && ".join(r["fix"])
+            + " (then restart Rohost)")
+    return r
+
+
 # --------------------------------------------------------------------------
 # Session state (read by the UI browser panel; never raises)
 # --------------------------------------------------------------------------
@@ -70,6 +130,7 @@ _state = {
     "title": "",
     "error": "",
     "actions": [],         # [{time, action, detail}], newest last
+    "screenshot_error": "",
 }
 
 
@@ -125,8 +186,13 @@ def state() -> dict:
                 "takeover", False)
     except Exception:  # noqa: BLE001 — no mirror yet
         pass
+    try:
+        snap["screenshot_mtime"] = _shot_file().stat().st_mtime
+    except OSError:
+        snap["screenshot_mtime"] = None
     snap["installed"] = available()
-    snap["install_hint"] = None if snap["installed"] else INSTALL_HINT
+    snap["readiness"] = readiness()
+    snap["install_hint"] = snap["readiness"]["hint"]
     return snap
 
 
@@ -220,6 +286,25 @@ def _refresh_page_info() -> None:
         pass
 
 
+def _capture(page) -> None:
+    """Worker thread: screenshot for the live panel, with logging.
+
+    Written to <home>/browser-shot.png — the same home the UI
+    process reads (ROHOST_HOME is pinned in the MCP registration),
+    so the panel can show MCP-process browsing.
+    """
+    try:
+        page.wait_for_timeout(250)  # let first paint land
+        data = page.screenshot()
+        _shot_file().write_bytes(data)
+        _set(screenshot_error="")
+        log("browser", f"screenshot captured ({len(data)} bytes) "
+                       f"-> {_shot_file()}")
+    except Exception as e:  # noqa: BLE001 — panel aid, but say why
+        _set(screenshot_error=str(e))
+        log("browser", f"screenshot capture FAILED: {e}")
+
+
 def _snapshot(page) -> dict:
     text = page.inner_text("body")[:8000]
     links = page.eval_on_selector_all(
@@ -249,8 +334,16 @@ def browse(url: str, action: str = "open", selector: str = "",
         _record("paused", "agent action blocked during takeover")
         return {"error": "paused: you have taken over the browser. "
                          "Hand it back in the browser panel to resume."}
-    if not available():
-        return {"error": INSTALL_HINT}
+    _record("opening", f"{action} {url}")
+    ready = readiness()
+    if not ready["ready"]:
+        _set(error=ready["hint"])
+        _record("error", ready["detail"])
+        log("browser", "open FAILED — " + ready["detail"]
+            + " Fix: " + " && ".join(ready["fix"]))
+        return {"error": ready["hint"]
+                + "\nRelay these exact commands to the user in a "
+                  "code block; do not answer from memory instead."}
 
     def job():
         page = _ensure(headed)
@@ -267,44 +360,58 @@ def browse(url: str, action: str = "open", selector: str = "",
             page.keyboard.press("Enter")
             page.wait_for_load_state("domcontentloaded")
             _record("press-enter", page.url)
-        try:
-            page.screenshot(path=str(_shot_file()))
-        except Exception:  # noqa: BLE001 — panel aid only
-            pass
+        _capture(page)
         if screenshot:
             page.screenshot(path=screenshot)
         _refresh_page_info()
         return _snapshot(page)
 
     try:
-        return _submit(job)
+        result = _submit(job)
+        log("browser", f"{action} finished: {result.get('url', url)}"
+                       f" — {result.get('title', '')}")
+        return result
     except Exception as e:  # noqa: BLE001
-        _set(error=str(e))
-        _record("error", str(e))
-        return {"error": f"browser action failed: {e}"}
+        msg = str(e)
+        if "executable" in msg.lower() and "exist" in msg.lower():
+            readiness(force=True)
+            msg = CHROMIUM_HINT
+        _set(error=msg)
+        _record("error", msg)
+        log("browser", f"{action} FAILED for {url}: {e}")
+        return {"error": f"browser action failed: {msg}"}
 
 
 def screenshot_png() -> bytes | None:
-    """Current page as PNG bytes, or None if no browser is running."""
-    if not available():
-        return None
+    """Current page as PNG bytes, or None if none captured yet.
+
+    Serves the on-disk frame even if Playwright is missing in this
+    process — the MCP process may have captured it with its own.
+    """
     if not _state["active"]:
         # Browsing may be running in the MCP process; serve its
         # last saved frame.
         try:
             return _shot_file().read_bytes()
-        except OSError:
+        except OSError as e:
+            log("browser", f"no screenshot frame yet: {e}")
             return None
 
     def job():
         if _page is None:
             return None
         _refresh_page_info()
-        return _page.screenshot()
+        data = _page.screenshot()
+        try:
+            _shot_file().write_bytes(data)
+        except OSError as e:
+            log("browser", f"screenshot save failed: {e}")
+        return data
 
     try:
         return _submit(job, timeout=15)
-    except Exception as e:  # noqa: BLE001 — panel just shows placeholder
+    except Exception as e:  # noqa: BLE001 — placeholder + reason shown
+        _set(screenshot_error=str(e))
         log("browser", f"screenshot failed: {e}")
         return None
 

@@ -1072,7 +1072,7 @@ const CHIP_ICONS={
 function chipFor(text){
   const t=String(text||'').toLowerCase();
   const rules=[
-    [/browser|open(ing)? (a )?(page|url|site|link)|navigat|click|take ?over/,'browser','Opening browser'],
+    [/browser_open|browser_act|▶[^\n]*browser/,'browser','Opening browser'],
     [/test|pytest|unittest|verif|smoke/,'test','Running tests'],
     [/approv|permission/,'shield','Waiting for your approval'],
     [/upload|attach|saving (the )?file/,'upload','Saving file'],
@@ -1759,6 +1759,16 @@ def start_copilot_login() -> dict:
     return {"running": True, "output": _login["output"]}
 
 
+def _browser_readiness() -> dict:
+    try:
+        from .browser import readiness
+        return readiness()
+    except Exception as e:  # noqa: BLE001
+        return {"playwright": False, "chromium": False, "ready": False,
+                "detail": f"browser check failed: {e}",
+                "fix": ["playwright install chromium"], "hint": None}
+
+
 def settings_payload() -> dict:
     from .config import get
     from .layout import init_layout
@@ -1773,7 +1783,8 @@ def settings_payload() -> dict:
             "quiet_hours": get("quiet_hours", "22-7"),
             "role": get("role", ""),
             "model": copilot.model_setting(),
-            "effort": copilot.effort_setting()}
+            "effort": copilot.effort_setting(),
+            "browser": _browser_readiness()}
 
 
 def set_model_settings(model: str, effort: str) -> dict:
@@ -2057,6 +2068,11 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                       f"`rohost ui --port {port + 1}`.")
         return 1
     store = Store()
+    try:
+        from .browser import log_readiness
+        log_readiness()
+    except Exception:  # noqa: BLE001 — never block startup
+        pass
 
     class Handler(BaseHTTPRequestHandler):
         _status = 0
@@ -2107,9 +2123,10 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
             return None
 
         def do_GET(self):
-            if urlparse(self.path).path == "/api/version":
+            path = urlparse(self.path).path
+            if path == "/api/version":
                 self._json(build_info())
-            elif self.path == "/api/files":
+            elif path == "/api/files":
                 from .store import home
                 files = []
                 for sub in ("workspace/user", "workspace/your_files"):
@@ -2122,29 +2139,32 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                                               "size": f.stat().st_size})
                 self._send(json.dumps({"files": files[:100]}).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/copilot":
+            elif path == "/api/copilot":
                 self._send(json.dumps(copilot_status()).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/copilot/login":
+            elif path == "/api/copilot/login":
                 self._send(json.dumps({"running": _login["running"],
                                        "output": _login["output"]}).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/settings":
+            elif path == "/api/settings":
                 self._send(json.dumps(settings_payload()).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/state":
+            elif path == "/api/state":
                 self._send(json.dumps(state_payload(store)).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/browser/state":
+            elif path == "/api/browser/state":
                 from .browser import state as browser_state
                 self._send(json.dumps(browser_state()).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/browser/screenshot":
+            elif path == "/api/browser/screenshot":
                 from .browser import screenshot_png
                 png = screenshot_png()
                 if png:
+                    log("browser", f"screenshot served ({len(png)} bytes)")
                     self._send(png, "image/png")
                 else:
+                    log("browser", "screenshot requested but none "
+                                   "captured yet (204)")
                     self._send(b"", "image/png", status=204)
             elif urlparse(self.path).path == "/api/chats":
                 self._json({"chats": store.conversation_list()})
@@ -2166,13 +2186,14 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                 length = int(self.headers.get("Content-Length", 0))
                 data = json.loads((self.rfile.read(length) or b"{}")
                               .decode("utf-8", "replace"))
-            if self.path == "/api/settings/model":
+            path = urlparse(self.path).path
+            if path == "/api/settings/model":
                 self._json(set_model_settings(data.get("model", ""),
                                               data.get("effort", "")))
-            elif self.path == "/api/settings/home":
+            elif path == "/api/settings/home":
                 self._send(json.dumps(set_home(data.get("path", ""))).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/copilot/login":
+            elif path == "/api/copilot/login":
                 self._send(json.dumps(start_copilot_login()).encode("utf-8"),
                            "application/json; charset=utf-8")
             elif urlparse(self.path).path == "/api/chats":
@@ -2187,7 +2208,7 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                     self._json({"error": "conversation not found"}, 404)
                 else:
                     self._json({"message": saved, "conversation_id": cid})
-            elif self.path == "/api/ask/stream":
+            elif path == "/api/ask/stream":
                 # Server-sent events: activity + chunk events as Copilot
                 # produces them, then done with the full saved reply.
                 self.send_response(200)
@@ -2204,7 +2225,7 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                         self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     log("chat", "stream client disconnected")
-            elif self.path == "/api/ask":
+            elif path == "/api/ask":
                 try:
                     reply, cid = chat_ask(
                         store, data.get("text", ""),
@@ -2217,7 +2238,7 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                             "chat": ({k: chat[k] for k in
                                       ("id", "title", "created", "updated",
                                        "message_count")} if chat else None)})
-            elif self.path == "/api/approve":
+            elif path == "/api/approve":
                 decided = store.approval_decide(data["id"], bool(data["approve"]))
                 reply = "denied"
                 if decided and decided["status"] == "approved":
@@ -2253,14 +2274,14 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                 log("upload", f"{name} saved ({len(blob)} bytes)")
                 self._send(json.dumps({"saved": str(dest)}).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/browser/takeover":
+            elif path == "/api/browser/takeover":
                 from .browser import set_takeover
                 on = bool(data.get("on"))
                 log("browser", "takeover requested" if on
                     else "hand-back requested")
                 self._send(json.dumps(set_takeover(on)).encode("utf-8"),
                            "application/json; charset=utf-8")
-            elif self.path == "/api/remember":
+            elif path == "/api/remember":
                 store.remember(data.get("text", ""))
                 log("memory", f"remembered "
                               f"({len(data.get('text', ''))} chars)")

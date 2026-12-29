@@ -105,6 +105,7 @@ def run_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                           f"{backend_url}; not starting the Node UI.")
             return 1
 
+    _tail_mcp_log()
     env = {**os.environ, "PORT": str(port), "HOST": host,
            "ROHOST_BACKEND": backend_url}
     log("server", f"Rohost {version_stamp()} UI: {url} "
@@ -135,3 +136,29 @@ def run_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
         return 0
     finally:
         signal.signal(signal.SIGTERM, old_term)
+
+
+def _tail_mcp_log() -> None:
+    """Print MCP tool logs (browser calls) in this terminal.
+
+    Copilot captures the MCP server's stderr, so browser_open logs
+    would otherwise be invisible; the server mirrors them to
+    <home>/rohost.log and we tail that file here.
+    """
+    def run():
+        try:
+            from .store import home
+            path = home() / "rohost.log"
+            path.touch(exist_ok=True)
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                fh.seek(0, 2)  # only new lines
+                while True:
+                    line = fh.readline()
+                    if line:
+                        print(line.rstrip(), flush=True)
+                    else:
+                        time.sleep(0.3)
+        except Exception:  # noqa: BLE001 — log tail must never break UI
+            pass
+    threading.Thread(target=run, daemon=True,
+                     name="rohost-log-tail").start()

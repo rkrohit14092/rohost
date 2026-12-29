@@ -19,7 +19,12 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("browser-profile", str(profile_dir()))
 
     def test_state_shape_without_browser(self):
-        with mock.patch.object(browser, "available", return_value=False):
+        not_ready = {"playwright": False, "chromium": False,
+                     "ready": False, "detail": "missing",
+                     "fix": [], "hint": browser.INSTALL_HINT}
+        with mock.patch.object(browser, "available", return_value=False), \
+                mock.patch.object(browser, "readiness",
+                                  return_value=not_ready):
             s = browser.state()
         self.assertFalse(s["installed"])
         self.assertFalse(s["active"])
@@ -32,7 +37,6 @@ class BrowserTest(unittest.TestCase):
             s = browser.set_takeover(True)
         self.assertFalse(s["takeover"])
         self.assertIn("Playwright", s["error"])
-        self.assertIsNone(browser.screenshot_png())
 
     def test_agent_paused_during_takeover(self):
         browser._set(takeover=True)

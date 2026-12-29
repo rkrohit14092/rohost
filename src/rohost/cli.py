@@ -79,7 +79,7 @@ def main(argv=None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("init", help="create ~/.rohost and show next steps")
-    sub.add_parser("doctor", help="check Copilot CLI hookup")
+    sub.add_parser("doctor", help="check Copilot, Node, browser, MCP, ports — with fix commands")
     sub.add_parser("login", help="link Copilot (only sign-in; Rohost has no own login)")
     su = sub.add_parser("setup", help="one-command setup: init + proactive + service")
     su.add_argument("--role", choices=["developer","pm","support","qa","hr","sales"])
@@ -168,14 +168,8 @@ def main(argv=None) -> int:
               "account. Memory/storage stay local; Copilot is the brain.")
         return subprocess.run(["copilot", "login"]).returncode
     if args.cmd == "doctor":
-        ok = copilot.copilot_available()
-        print("copilot CLI:", "found" if ok else "NOT FOUND")
-        if not ok:
-            print(copilot.INSTALL_HINT)
-        from .local_brain import brain, local_url
-        print("home:", home(), "(all storage local)")
-        print("brain:", brain(), local_url() if brain() == "local" else "(cloud)")
-        return 0 if ok else 1
+        from .doctor import run_doctor
+        return run_doctor()
     if args.cmd == "ask":
         return cmd_ask(store, args)
     if args.cmd == "remember":

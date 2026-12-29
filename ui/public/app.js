@@ -389,7 +389,7 @@ function addMsg(role, text, opts = {}) {
 
 /* activity chips: small live "what Rohost is doing" pills */
 const CHIP_RULES = [
-  [/browser|bitbucket|open(ing)? (the )?(page|site|url)|navigat/i, 'Opening browser'],
+  [/browser_open|browser_act|▶[^\n]*browser|tool call[^\n]*browser/i, 'Opening browser'],
   [/test|pytest|unittest/i, 'Running tests'],
   [/file|read|view|edit|write|creat/i, 'Working on files'],
   [/shell|command|bash|run(ning)? `/i, 'Running command'],
@@ -701,6 +701,13 @@ async function loadSettings() {
     custom.value = s.model || '';
   }
   $('effort-select').value = s.effort || 'low';
+  const br = s.browser || {};
+  $('browser-status').textContent = br.ready
+    ? 'Ready — Playwright + Chromium installed. Rohost can open '
+      + 'sites and you will see them live in the Browser panel.'
+    : 'Not ready: ' + (br.detail || 'browser check unavailable');
+  $('browser-fix').style.display = br.ready ? 'none' : '';
+  $('browser-fix').textContent = (br.fix || []).join('\n');
   items($('persona-list'), s.persona, (p) =>
     '<div class="skill-row"><b>' + esc(p.file || p.name) + '</b><span>'
     + esc(p.description || '') + ' <span class="path">' + esc(p.path || '')
@@ -763,6 +770,10 @@ async function refreshBrowser() {
   $('bp-takeover').disabled = s.installed === false;
   $('bp-note').textContent = s.error || s.install_hint || (s.takeover
     ? 'You have control — Rohost is paused.' : '');
+  if (s.screenshot_error) {
+    $('bp-placeholder').textContent =
+      'Screenshot failed: ' + s.screenshot_error;
+  }
   items($('bp-log'), [...actions].reverse(), (a) =>
     '<div class="item"><span class="when">' + esc(a.time || a.at || '')
     + '</span> ' + esc(a.action || a.text || '')
@@ -775,7 +786,7 @@ async function refreshBrowser() {
     }
     lastBrowserActionCount = actions.length;
   }
-  if (browserOpen && s.active) {
+  if (browserOpen && (s.active || s.screenshot_mtime)) {
     const img = $('bp-img');
     img.src = '/api/browser/screenshot?t=' + Date.now();
     img.onload = () => { img.style.display = '';

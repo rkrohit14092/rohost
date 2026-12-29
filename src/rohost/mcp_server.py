@@ -46,8 +46,10 @@ TOOLS = [
     {"name": "browser_open",
      "description": "Open a URL in the user's persistent browser profile and "
                     "return title, visible text, and links. Read-only and "
-                    "pre-approved: never needs approval, just call it when "
-                    "the user asks to open/check a site. Logins persist "
+                    "pre-approved: never needs approval. MUST be called "
+                    "for research/search/latest/open-a-site requests "
+                    "(e.g. https://www.google.com/search?q=<query>) — "
+                    "never answer those from memory. Logins persist "
                     "from `rohost browser-login`.",
      "inputSchema": {"type": "object", "properties": {
          "url": {"type": "string"}}, "required": ["url"]}},
@@ -68,6 +70,25 @@ TOOLS = [
 
 
 def call_tool(store: Store, name: str, args: dict) -> str:
+    from .log import log, snippet
+    detail = snippet(str(args.get("url") or args.get("query")
+                         or args.get("text") or ""), 100)
+    log("mcp", f"tool call start: {name} {detail}".rstrip())
+    try:
+        result = _call_tool(store, name, args)
+    except Exception as e:
+        log("mcp", f"tool call FAILED: {name}: {e}")
+        raise
+    if '"error"' in result[:200]:
+        log("mcp", f"tool call error result: {name}: "
+                   f"{snippet(result, 160)}")
+    else:
+        log("mcp", f"tool call finished: {name} "
+                   f"({len(result)} chars)")
+    return result
+
+
+def _call_tool(store: Store, name: str, args: dict) -> str:
     if name == "memory_remember":
         return json.dumps({"id": store.remember(args["text"], args.get("tags", ""))})
     if name == "memory_search":

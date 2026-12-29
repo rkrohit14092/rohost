@@ -47,6 +47,16 @@ def log(event: str, message: str = "") -> None:
         print(line, file=_out(), flush=True)
     except Exception:  # noqa: BLE001 — logging must never break the action
         pass
+    # Mirror to a file when asked: the MCP server's stderr is captured
+    # by Copilot, so without this the user never sees browser tool
+    # logs in their terminal. `rohost ui` tails this file instead.
+    log_file = os.environ.get("ROHOST_LOG_FILE")
+    if log_file:
+        try:
+            with open(log_file, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def snippet(text: str, limit: int = 80) -> str:

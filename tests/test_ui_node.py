@@ -206,6 +206,19 @@ class LiveServersTest(unittest.TestCase):
                       headers.get("Content-Type", ""))
         self.assertIn('"type": "start"', body)
         self.assertIn('"type": "done"', body)
+        # screenshot PNG intact through proxy, incl. ?t= cache-bust
+        # (exact-path routing used to return the HTML page instead)
+        from rohost import browser as browser_mod
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
+        browser_mod._shot_file().write_bytes(png)
+        for url in (f"http://127.0.0.1:{backend_port}"
+                    "/api/browser/screenshot?t=123",
+                    base + "/api/browser/screenshot?t=123"):
+            with urllib.request.urlopen(url, timeout=5) as r:
+                self.assertEqual(r.status, 200, url)
+                self.assertIn("image/png",
+                              r.headers.get("Content-Type", ""))
+                self.assertEqual(r.read(), png, url)
         # second rohost ui on the same port is detected, not silent
         logs = []
         with mock.patch.object(nodeui, "log",
