@@ -7,6 +7,7 @@ import sys
 import time
 
 from . import __version__, copilot
+from .approvals import execute_approved
 from .layout import backup, goal_workspace, init_layout, person_add
 from .log import log
 from .mcp_server import serve
@@ -294,6 +295,8 @@ def main(argv=None) -> int:
                 if a.get("_waiting"):
                     print("Approved — the waiting Rohost run will "
                           "execute it and continue.")
+                elif (handled := execute_approved(store, d)) is not None:
+                    print(handled)
                 elif store.approval_claim(args.id):
                     from .browser import browse
                     result = browse(

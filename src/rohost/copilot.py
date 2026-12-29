@@ -23,8 +23,77 @@ import time
 from .log import log
 from .textfix import repair_mojibake
 
-DEFAULT_ALLOW = ["write", "shell(git:*)", "shell(ls:*)", "shell(cat:*)"]
-DEFAULT_DENY = ["shell(rm)", "shell(git push)", "shell(sudo)"]
+# Copilot's --allow-tool kinds are read/write/shell/url/memory (plus
+# MCP `server(tool)`); the built-in tools behind them are named
+# view/grep/glob (read), edit/create (write) and bash (shell) in
+# --available-tools. Pre-approve every spelling: an unlisted kind in
+# headless mode is denied with "permission denied / run interactive
+# mode", repeated for every retry. Bare variant names are valid rule
+# format, so older/other builds that key on them are covered too.
+_FILE_TOOLS = ["read", "write", "edit", "create", "view", "grep",
+               "glob", "memory", "url"]
+# Safe shell set for normal work inside approved folders: inspect,
+# create/copy/move (never delete — see deny-list), and the usual
+# build/test/run commands. Without these, e.g. a Gradle upgrade in
+# an approved folder died on every `gradle`/`python` shell call.
+_SHELL_COMMANDS = (
+    "git", "ls", "dir", "cat", "type", "pwd", "cd", "echo", "head",
+    "tail", "wc", "find", "grep", "rg", "tree", "mkdir", "cp", "copy",
+    "mv", "move", "touch", "which", "where",
+    "gradle", "gradlew", "./gradlew", "mvn", "mvnw", "./mvnw",
+    "npm", "npx", "yarn", "pnpm", "node",
+    "python", "python3", "py", "pip", "pip3", "pytest",
+    "java", "javac", "dotnet", "cargo", "go", "make", "cmake",
+    "Get-ChildItem", "Get-Content", "Set-Location", "New-Item",
+    "Copy-Item", "Move-Item", "Test-Path", "Select-String",
+)
+DEFAULT_ALLOW = _FILE_TOOLS + [f"shell({cmd}:*)"
+                               for cmd in _SHELL_COMMANDS]
+# Deny always wins over allow. Exact + `:*` forms: `shell(rm)` alone
+# does not match `rm -rf x`, and `shell(git push)` alone may not
+# match `git push origin main`.
+DEFAULT_DENY = ["shell(rm)", "shell(rm:*)", "shell(del)",
+                "shell(del:*)", "shell(rmdir:*)",
+                "shell(Remove-Item:*)", "shell(git push)",
+                "shell(git push:*)", "shell(sudo)", "shell(sudo:*)"]
+
+# Tool rules the user approved from a permission card, remembered in
+# <home>/approved-tools.json and added to every later work run.
+_TOOL_RULE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*"
+                           r"(\([^()]*\))?$")
+_DANGEROUS_RULE = re.compile(
+    r"^(shell\((rm|del|rmdir|Remove-Item|sudo|git push)\b|"
+    r"(rm|sudo|del)$)", re.IGNORECASE)
+
+
+def _approved_tools_path():
+    from .store import home
+    return home() / "approved-tools.json"
+
+
+def approved_tool_rules() -> list[str]:
+    try:
+        data = json.loads(
+            _approved_tools_path().read_text(encoding="utf-8"))
+        return [r for r in data if isinstance(r, str)
+                and _TOOL_RULE_RE.match(r)
+                and not _DANGEROUS_RULE.match(r)]
+    except (OSError, ValueError):
+        return []
+
+
+def remember_tool_rule(rule: str) -> list[str]:
+    rule = (rule or "").strip()
+    rules = approved_tool_rules()
+    if (_TOOL_RULE_RE.match(rule) and not _DANGEROUS_RULE.match(rule)
+            and rule not in rules):
+        rules.append(rule)
+        path = _approved_tools_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rules, indent=2) + "\n",
+                        encoding="utf-8")
+        log("copilot", f"tool rule approved for future runs: {rule}")
+    return rules
 
 PREAMBLE = """Never ask for passwords/OTPs/keys in chat. Sign-in pages: Rohost uses the OS keychain (approval card) or secure UI card; browser_open waits, signs in, continues. You are Rohost, a personal agent on Copilot, working for one person: the user. Act, don't just advise: do the work, verify, report briefly.
 
@@ -42,9 +111,9 @@ Rules:
   FIRST action MUST be `browser_open` (Google search, then best
   result); never from memory; on error report exact fix commands.
 - Bounded choice? End with `[[options: A | B]]` (2-4 replies).
-- "Folders you may access" are pre-approved (--add-dir): work
-  there directly; never ask to rerun interactively for permission.
-  Denied elsewhere? Name the exact path so Rohost can ask approval.
+- Approved folders/tools (read/write/edit, safe shell) are
+  pre-approved: proceed; never ask to rerun interactively. Denied?
+  Name exactly what ONCE, don't retry it, continue other work.
 """
 
 
@@ -288,7 +357,8 @@ def build_command(prompt: str, agent: str = "rohost",
             cmd += ["--additional-mcp-config", _rohost_mcp_config()]
         if allow is None:
             from .connectors import mcp_allow_tools
-            allow = DEFAULT_ALLOW + mcp_allow_tools()
+            allow = (DEFAULT_ALLOW + approved_tool_rules()
+                     + mcp_allow_tools())
         # Filesystem access: headless Copilot cannot answer its own
         # directory-permission prompt, so pre-approve the Rohost
         # home/working folder + user-approved folders with --add-dir
@@ -410,7 +480,8 @@ def _stage_kwargs(stage: int) -> dict:
     """
     if stage == 1:
         from .connectors import rohost_allow_tools
-        return {"allow": DEFAULT_ALLOW + rohost_allow_tools(),
+        return {"allow": (DEFAULT_ALLOW + approved_tool_rules()
+                          + rohost_allow_tools()),
                 "simple": False, "session_id": None,
                 "model": "default", "effort": "default"}
     if stage >= 2:
@@ -547,6 +618,80 @@ def _first_str(data: dict, keys) -> str:
     return ""
 
 
+# Headless permission denials arrive repeatedly (every retry, tool
+# error, stderr line and warning): "Permission denied and could not
+# request permission from user", "run in interactive mode", raw
+# permission JSON... The thinking area must show ONE clean line per
+# thing denied, never the spam.
+_PERMISSION_RE = re.compile(
+    r"permission denied|could not request permission"
+    r"|can(?:not|'t) request permission"
+    r"|run (?:it )?in (?:an )?interactive|interactive mode"
+    r"|approval (?:is )?required|requires? (?:user )?approval"
+    r"|denied and could not|not approved for|permission\.requested",
+    re.IGNORECASE)
+
+
+def _is_permission_line(text: str) -> bool:
+    line = (text or "").strip()
+    return (bool(_PERMISSION_RE.search(line))
+            and not line.startswith("Waiting for permission:"))
+
+
+def _permission_detail(text: str, data: dict | None = None):
+    """(what, path, rule) for a permission denial, humanised.
+
+    path: folder Rohost can put on an approval card, if named.
+    rule: --allow-tool rule Rohost can remember if the user approves
+    (e.g. shell(gradle:*) or a bare tool name); never a dangerous one.
+    """
+    data = data or {}
+    path = ""
+    for key in ("path", "directory", "folder", "cwd"):
+        if isinstance(data.get(key), str) and data[key].strip():
+            path = data[key].strip()
+            break
+    if not path:
+        try:
+            from .folders import detect_paths
+            found = detect_paths(text or "")
+            path = found[0] if found else ""
+        except Exception:  # noqa: BLE001
+            path = ""
+    tool = _first_str(data, ("toolName", "tool", "name",
+                             "permissionKind", "kind"))
+    if not tool:
+        match = (re.search(r"tool[:\s]+[`'\"]?([\w.\-]+)", text or "")
+                 or re.search(r"[`'\"]([\w.\-]+)[`'\"]\s+tool",
+                              text or ""))
+        tool = match.group(1) if match else ""
+    command = _first_str(data, ("command", "commandLine"))
+    if not command:
+        match = re.search(r"command[:\s]+[`'\"]([^`'\"]+)",
+                          text or "")
+        command = match.group(1) if match else ""
+    rule = ""
+    if command:
+        token = command.strip().split()[0].strip("`'\"") \
+            if command.strip() else ""
+        if token and _TOOL_RULE_RE.match(f"shell({token}:*)"):
+            rule = f"shell({token}:*)"
+    elif tool and tool.lower() not in ("shell", "bash"):
+        if _TOOL_RULE_RE.match(tool):
+            rule = tool
+    if rule and _DANGEROUS_RULE.match(rule):
+        rule = ""
+    if path:
+        what = f"access to {path}"
+    elif command:
+        what = f"running `{_compact(command, 60)}`"
+    elif tool:
+        what = f"using the {tool} tool"
+    else:
+        what = "that action"
+    return what, path, rule
+
+
 class _EventParser:
     """Turn Copilot's JSONL event stream into Rohost activity/chunk
     events, showing everything Copilot does while keeping the final
@@ -578,15 +723,38 @@ class _EventParser:
         self._plain_line = ""
         self.flag_error_text = ""
         self._tool_names: dict[str, str] = {}
+        self._permission_seen: set[str] = set()
 
     # -- event constructors -------------------------------------------
+    def _permission(self, text: str,
+                    data: dict | None = None) -> list[dict]:
+        """One clean line per denied thing + a structured event the
+        UI layer turns into an approval card. Repeats (retries,
+        stderr echoes, raw JSON) collapse to nothing."""
+        what, path, rule = _permission_detail(_clean(text), data)
+        key = (path or rule or what).lower()
+        if key in self._permission_seen:
+            return []
+        if not path and not rule and self._permission_seen:
+            return []  # generic echo of a denial already shown
+        self._permission_seen.add(key)
+        line = f"Waiting for permission: {what}"
+        self.activity_parts.append(line)
+        return [{"type": "activity", "text": line},
+                {"type": "permission", "what": what,
+                 "path": path, "rule": rule}]
+
     def _activity(self, text: str) -> list[dict]:
         events = []
         for line in _clean(text).splitlines():
             line = line.rstrip()
-            if line.strip():
-                self.activity_parts.append(line)
-                events.append({"type": "activity", "text": line})
+            if not line.strip():
+                continue
+            if _is_permission_line(line):
+                events += self._permission(line)
+                continue
+            self.activity_parts.append(line)
+            events.append({"type": "activity", "text": line})
         return events
 
     def _chunk_delta(self, final: bool = False) -> list[dict]:
@@ -621,6 +789,8 @@ class _EventParser:
             events += self._activity(line)
             if _flag_error(line):
                 self.flag_error_text = line.strip()
+            elif _is_permission_line(line):
+                pass  # collapsed activity only, never the answer
             else:
                 events += self._append_answer(line + "\n")
         return events
@@ -631,6 +801,8 @@ class _EventParser:
             events += self._activity(self._plain_line)
             if _flag_error(self._plain_line):
                 self.flag_error_text = self._plain_line.strip()
+            elif _is_permission_line(self._plain_line):
+                pass
             else:
                 events += self._append_answer(self._plain_line)
         self._plain_line = ""
@@ -730,9 +902,12 @@ class _EventParser:
         if kind == "assistant.turn_start":
             return self._activity("Thinking…")
         if kind in ("session.warning", "session.error", "session.info",
-                    "permission.requested"):
+                    "permission.requested", "permission.denied"):
             text = _first_str(merged, ("message", "content", "text")) \
                 or _compact(merged)
+            if kind.startswith("permission.") \
+                    or _is_permission_line(text):
+                return self._permission(text, merged)
             return self._activity(f"{kind}: {text}")
         if kind == "result":
             code = merged.get("exitCode")
@@ -758,6 +933,8 @@ class _EventParser:
         detail = _compact({k: v for k, v in merged.items()
                            if k not in ("type", "id", "timestamp",
                                         "parentId", "ephemeral")})
+        if _is_permission_line(detail) or "permission" in kind:
+            return self._permission(detail, merged)
         return self._activity(f"{kind}: {detail}" if detail else kind)
 
     def _tool_event(self, kind: str, data: dict) -> list[dict]:
@@ -777,8 +954,12 @@ class _EventParser:
         if kind == "tool.execution_complete":
             error = data.get("error")
             if isinstance(error, dict) and error.get("message"):
+                message = str(error["message"])
+                if _is_permission_line(message):
+                    return self._permission(
+                        message, {**data, "toolName": name})
                 return self._activity(
-                    f"✗ {name}: {_compact(error['message'], 600)}")
+                    f"✗ {name}: {_compact(message, 600)}")
             result = data.get("result") if isinstance(
                 data.get("result"), dict) else {}
             content = _first_str(result, ("content", "detailedContent")) \

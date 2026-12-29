@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import copilot
+from .approvals import execute_approved
 from .buildinfo import build_info, version_stamp
 from .fastpath import quick_reply
 from .log import log, snippet
@@ -2089,6 +2090,59 @@ def _folder_approval_events(store: Store, text: str):
                    "text": f"Folder access not approved: {path}"}
     return default_add_dirs(), denied
 
+def _permission_card(store: Store, event: dict) -> str | None:
+    """Turn a mid-run permission denial into an approval card.
+
+    Copilot already denied that one call headlessly; approving the
+    card remembers the folder/tool so the next run is pre-approved
+    instead of spamming "permission denied / interactive mode".
+    Returns an activity line, or None if nothing needs approving
+    (already approved, or a card for it is already pending)."""
+    path = (event.get("path") or "").strip()
+    rule = (event.get("rule") or "").strip()
+    pending = store.approval_list()
+    if path:
+        from .folders import is_approved
+        if is_approved(path):
+            return None
+        if any((a.get("payload") or {}).get("kind") == "folder_access"
+               and (a.get("payload") or {}).get("path") == path
+               for a in pending):
+            return None
+        store.approval_add(
+            f"Allow Rohost to read and write files in {path}?",
+            {"kind": "folder_access", "path": path,
+             "description": ("Copilot was denied this folder during "
+                             "the run. Approve and Rohost remembers "
+                             "it for future runs. Revoke any time in "
+                             "Settings → Approved folders.")})
+        what = path
+    elif rule:
+        if rule in copilot.DEFAULT_ALLOW \
+                or rule in copilot.approved_tool_rules():
+            return None
+        if any((a.get("payload") or {}).get("kind") == "tool_access"
+               and (a.get("payload") or {}).get("rule") == rule
+               for a in pending):
+            return None
+        store.approval_add(
+            f"Allow Rohost to use {rule} without asking?",
+            {"kind": "tool_access", "rule": rule,
+             "description": ("Copilot was denied this during the "
+                             "run. Approve and future runs are "
+                             "pre-approved for it.")})
+        what = rule
+    else:
+        return None
+    try:
+        from .notify import notify
+        notify(store, "Rohost needs your permission",
+               f"Approve in the Rohost UI: {what}")
+    except Exception:  # noqa: BLE001 — card exists even if ping fails
+        pass
+    return f"Approval card shown for: {what}"
+
+
 def _reply_events(store: Store, text: str, conversation_id=None):
     """Yield activity/chunk events, ending with a done event whose text
     is the authoritative full reply. Never raises: errors become the
@@ -2147,6 +2201,12 @@ def _reply_events(store: Store, text: str, conversation_id=None):
                             event.get("session_id"):
                         store.conversation_set_session(
                             conversation_id, event["session_id"])
+                elif event["type"] == "permission":
+                    # Denied mid-run: surface an approval card in
+                    # chat (polled live) instead of raw spam.
+                    card = _permission_card(store, event)
+                    if card:
+                        yield {"type": "activity", "text": card}
                 else:
                     if event["type"] == "chunk":
                         partial.append(event["text"])
@@ -2579,6 +2639,9 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                         # and will execute + continue the same run.
                         reply = ("Rohost is continuing with that action "
                                  "now.")
+                    elif (handled := execute_approved(
+                            store, decided)) is not None:
+                        reply = handled
                     elif store.approval_claim(data["id"]):
                         log("approval", f"#{data['id']} executing "
                                         f"{decided['action']}")
