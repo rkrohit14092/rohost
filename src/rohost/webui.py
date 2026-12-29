@@ -2151,6 +2151,14 @@ def _reply_events(store: Store, text: str, conversation_id=None):
     reply, so they are shown and saved like any other answer."""
     log("chat", f'ask received: "{snippet(text)}" ({len(text or "")} chars)')
     started = time.monotonic()
+    # Pin/resume this chat's one Copilot session up front, so even a
+    # fast-path first message belongs to the same session every later
+    # message in the chat will use.
+    session_id = store.conversation_session(conversation_id) \
+        if conversation_id is not None else None
+    if conversation_id is not None:
+        log("chat", f"conversation #{conversation_id} -> Copilot "
+                    f"session {copilot.session_short(session_id)}")
     fast = quick_reply(text)
     if fast is not None:
         log("chat", f"fast-path reply in "
@@ -2173,8 +2181,6 @@ def _reply_events(store: Store, text: str, conversation_id=None):
     # copilot.build_command) — just the resumed session + the message.
     memories, goals = ([], []) if simple else \
         (store.recall(limit=12), store.goal_list())
-    session_id = store.conversation_session(conversation_id) \
-        if conversation_id is not None else None
     run_text, add_dirs = text, None
     if not simple and brain() != "local":
         add_dirs, denied = yield from _folder_approval_events(store, text)

@@ -211,13 +211,25 @@ class Store:
 
     def conversation_set_session(self, conversation_id,
                                  session_id: str) -> None:
+        """Re-pin only when Copilot reports a different session id
+        (e.g. it created the session itself, or a rejected pin was
+        retried fresh) — later messages then resume that one."""
         if not session_id:
             return
         with self._chat_lock:
+            cid = int(conversation_id)
+            row = self.conn.execute(
+                "SELECT copilot_session FROM conversations WHERE id=?",
+                (cid,)).fetchone()
+            if row is None or row[0] == str(session_id):
+                return
             self.conn.execute(
                 "UPDATE conversations SET copilot_session=? WHERE id=?",
-                (str(session_id), int(conversation_id)))
+                (str(session_id), cid))
             self.conn.commit()
+            log("chat", f"conversation #{cid} Copilot session "
+                        f"{(row[0] or 'none')[:8]} -> "
+                        f"{str(session_id)[:8]} (reported by Copilot)")
 
     def _message_rows(self, conversation_id: int) -> list[dict]:
         rows = self.conn.execute(
@@ -229,13 +241,19 @@ class Store:
     def conversation_create(self, title: str = "New chat") -> dict:
         with self._chat_lock:
             now = _now().isoformat()
+            # One Copilot session per chat, pinned at creation: every
+            # message in this chat resumes it, a new chat gets its
+            # own, reopening this chat resumes this one.
+            session_id = str(uuid.uuid4())
             cur = self.conn.execute(
-                "INSERT INTO conversations(title,created,updated) "
-                "VALUES(?,?,?)", (title or "New chat", now, now))
+                "INSERT INTO conversations(title,created,updated,"
+                "copilot_session) VALUES(?,?,?,?)",
+                (title or "New chat", now, now, session_id))
             self.conn.commit()
             chat = self._conversation_row(cur.lastrowid)
             self._write_transcript(chat["id"])
-            log("chat", f"conversation #{chat['id']} created")
+            log("chat", f"conversation #{chat['id']} created "
+                        f"(Copilot session {session_id[:8]})")
             return chat
 
     def conversation_list(self, limit: int = 50) -> list[dict]:

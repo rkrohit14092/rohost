@@ -335,12 +335,18 @@ def build_command(prompt: str, agent: str = "rohost",
     output = (["--output-format", "json", "--stream", "on"] if stream
               else ["-s"])
     cmd = ["copilot", "-p", prompt] + output + ["--no-ask-user"]
-    if minimal:
-        # Last-resort retry shape: no session/agent/MCP/tool/model
-        # flags at all, so nothing Rohost adds can be rejected.
-        return cmd
     if session_id:
+        # One Copilot session per Rohost chat, on EVERY run shape —
+        # simple, work, stream, plain and retries alike. Only a
+        # rejection that names the session itself drops it (see
+        # _stage_kwargs); other flag errors must not silently start
+        # a new session and lose the conversation.
         cmd.append(f"--session-id={session_id}")
+    if minimal:
+        # Last-resort retry shape: no agent/MCP/tool/model flags, so
+        # nothing Rohost adds can be rejected — but the chat's
+        # session pin stays unless the session itself was rejected.
+        return cmd
     if os.environ.get("ROHOST_FLEET"):
         cmd.append("--fleet")
     if simple:
@@ -470,22 +476,43 @@ FLAG_ERROR_REPLY = (
     "check the terminal log for the exact flag error.")
 
 
-def _stage_kwargs(stage: int) -> dict:
+def session_short(session_id: str | None) -> str:
+    """Short session tag for terminal logs, so the user can verify
+    every message in a chat reuses the same Copilot session."""
+    return (session_id or "")[:8] or "none"
+
+
+def _session_rejected(text: str) -> bool:
+    """True only when the rejection names the session itself — the
+    one case where a retry may drop the chat's session pin. A bad
+    --allow-tool rule or model must never cost the conversation."""
+    low = (text or "").lower()
+    return any(marker in low for marker in
+               ("--session-id", "session-id", "session id",
+                "resume", "no such session", "unknown session",
+                "session not found", "invalid session"))
+
+
+def _stage_kwargs(stage: int, session_id: str | None = None,
+                  error: str = "", simple: bool = False) -> dict:
     """Retry stages after a flag/session rejection, fewest flags last.
 
     Stage 1 drops the configured-MCP allow entries (the usual culprit:
-    a server name Copilot's rule format rejects) and the session/model
-    pins, but keeps Rohost's own tools and the agent. Stage 2 is
-    minimal flags only — nothing left for Copilot to reject.
+    a server name Copilot's rule format rejects) and the model/effort
+    pins, but keeps Rohost's own tools, the agent AND the chat's
+    Copilot session. Stage 2 is minimal flags only. The session pin
+    is dropped at either stage only when the error names the session
+    itself (stale/unknown session, CLI without --session-id).
     """
+    keep = None if _session_rejected(error) else session_id
     if stage == 1:
         from .connectors import rohost_allow_tools
         return {"allow": (DEFAULT_ALLOW + approved_tool_rules()
                           + rohost_allow_tools()),
-                "simple": False, "session_id": None,
+                "simple": simple, "session_id": keep,
                 "model": "default", "effort": "default"}
     if stage >= 2:
-        return {"minimal": True, "session_id": None,
+        return {"minimal": True, "session_id": keep,
                 "model": "default", "effort": "default"}
     return {}
 
@@ -512,17 +539,19 @@ def run(request: str, memories: list[dict], goals: list[dict],
     if not copilot_available():
         log("copilot", "run skipped — Copilot CLI not installed/linked")
         return 127, INSTALL_HINT
+    last_error = ""
     for stage in (0, 1, 2):
         if stage:
             kwargs = {"session_id": session_id, "simple": simple,
                       "add_dirs": add_dirs}
-            kwargs.update(_stage_kwargs(stage))
+            kwargs.update(_stage_kwargs(stage, session_id, last_error, simple))
             cmd = build_command(prompt, **kwargs)
         log("copilot", f"run started (prompt {len(prompt)} chars, "
                        f"{'simple' if simple else 'work'}, "
                        f"model {model_setting()}, "
                        f"effort {effort_setting()}, "
-                       f"session {'resumed' if session_id else 'fresh'}, "
+                       f"session {session_short(session_id)}"
+                       f"{'' if session_id else ' (separate run)'}, "
                        f"timeout {timeout}s"
                        f"{f', retry stage {stage}' if stage else ''})")
         started = time.monotonic()
@@ -554,9 +583,11 @@ def run(request: str, memories: list[dict], goals: list[dict],
         if out and not flag_fail and not _looks_like_error(out):
             return proc.returncode, out
         if stage < 2 and _retryable(err or out):
+            last_error = err or out
             log("copilot", "run rejected on launch flags "
-                           f"({(err or out)[:160]}); retrying "
-                           f"stage {stage + 1} with fewer flags")
+                           f"({last_error[:160]}); retrying "
+                           f"stage {stage + 1} with fewer flags"
+                           f"{' and a fresh session (session rejected)' if _session_rejected(last_error) else f', keeping session {session_short(session_id)}'}")
             continue
         if flag_fail:
             log("copilot", f"flag error after all retries: {err or out}")
@@ -999,10 +1030,12 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
     minimal flags only. The raw flag error is never the reply.
     """
     yielded_chunk = False
+    last_error = ""
     for stage in (0, 1, 2):
         kwargs = {"session_id": session_id, "add_dirs": add_dirs}
         if stage:
-            stage_kwargs = _stage_kwargs(stage)
+            stage_kwargs = _stage_kwargs(stage, session_id, last_error,
+                                         is_simple_chat(request))
             if "simple" in stage_kwargs:
                 kwargs["simple_override"] = stage_kwargs.pop("simple")
             kwargs.update(stage_kwargs)
@@ -1020,8 +1053,10 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                 raise
             if "--add-dir" in str(e):
                 add_dirs = []  # CLI rejects it; don't retry with it
+            last_error = str(e)
             log("copilot", f"stream rejected on launch flags ({e}); "
-                           f"retrying stage {stage + 1} with fewer flags")
+                           f"retrying stage {stage + 1} with fewer flags"
+                           f"{' and a fresh session (session rejected)' if _session_rejected(last_error) else f', keeping session {session_short(session_id)}'}")
             yield {"type": "activity",
                    "text": "Launch options rejected — retrying…"}
 
@@ -1067,7 +1102,8 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
                    f"{'simple' if simple else 'work'}, "
                    f"model {model_setting(model)}, "
                    f"effort {effort_setting(effort)}, "
-                   f"session {'resumed' if session_id else 'fresh'}, "
+                   f"session {session_short(session_id)}"
+                   f"{'' if session_id else ' (separate run)'}, "
                    f"timeout {timeout}s)")
     yield {"type": "activity", "text": "Starting Copilot…"}
     started = time.monotonic()
