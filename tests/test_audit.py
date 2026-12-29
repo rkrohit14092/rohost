@@ -109,16 +109,37 @@ class BrowserValidationTest(unittest.TestCase):
 
 
 class UiMarkersTest(unittest.TestCase):
-    def test_center_working_and_inline_approvals(self):
+    def test_top_center_thinking_avatar_and_inline_approvals(self):
         app = (ROOT / "ui/public/app.js").read_text()
         html = (ROOT / "ui/public/index.html").read_text()
         css = (ROOT / "ui/public/styles.css").read_text()
-        for marker in ("working-overlay", "working-mascot",
+        fallback = (ROOT / "src/rohost/webui.py").read_text()
+        for marker in ("thinking-avatar", "thinking-mascot",
                        "renderInlineApprovals", "notifyPermission",
                        "Rohost needs your permission", "titleFlash",
                        "Notification"):
             self.assertIn(marker, app + html + css)
-        self.assertIn("pointer-events:none", css)
+        # small round avatar floating top-center, ring pulse while
+        # working, hover-only tiny label — in both UIs
+        for ui_css in (css, fallback):
+            self.assertIn("#thinking-avatar{position:fixed;top:14px;"
+                          "left:50%", ui_css)
+            self.assertIn("border-radius:50%", ui_css)
+            self.assertIn("body.working #thinking-avatar{width:54px;"
+                          "height:54px}", ui_css)
+            self.assertIn("ring-pulse", ui_css)
+            self.assertIn("#thinking-avatar:hover::after", ui_css)
+        self.assertIn('id="thinking-avatar"', html)
+        self.assertIn('id="thinking-avatar"', fallback)
+        # the old center-screen working card is gone everywhere:
+        # no overlay, no big mascot, no activity text in the middle
+        for gone in ("working-overlay", "working-card", "working-label",
+                     "working-elapsed", "working-mascot",
+                     "setWorkingLabel", "center-screen"):
+            self.assertNotIn(gone, app + html + css + fallback)
+        # activity chips stay small in the chat stream
+        self.assertIn("activity-chip", app + css)
+        self.assertIn("activity-chip", fallback)
 
 
 class CliTest(unittest.TestCase):

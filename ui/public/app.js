@@ -32,7 +32,7 @@ const MASCOT = '<svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none"'
   + '</g></svg>';
 $('brand-mark').innerHTML = MASCOT;
 $('welcome-avatar').innerHTML = MASCOT;
-$('working-mascot').innerHTML = MASCOT;
+$('thinking-mascot').innerHTML = MASCOT;
 let toastTimer = null;
 function toast(msg) {
   const el = $('toast');
@@ -41,29 +41,18 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), 4200);
 }
-let workingSince = null, workingTimer = null;
-function setWorkingLabel(label) {
-  if (label) $('working-label').textContent = label;
-}
-
+/* thinking state: body.working animates the top-center mascot avatar
+   (faster bob, spinning spark, ring pulse). Activity text stays in the
+   small chips in the chat stream, never on the avatar. */
 let workingCount = 0;
 function setWorking(on) {
   workingCount = Math.max(0, workingCount + (on ? 1 : -1));
   const active = workingCount > 0;
   document.body.classList.toggle('working', active);
-  $('working-overlay').setAttribute('aria-hidden', String(!active));
-  if (active && !workingSince) {
-    workingSince = Date.now();
-    setWorkingLabel('Rohost is working…');
-    workingTimer = setInterval(() => {
-      $('working-elapsed').textContent =
-        Math.round((Date.now() - workingSince) / 1000) + 's';
-    }, 500);
-  } else if (!active) {
-    workingSince = null;
-    clearInterval(workingTimer);
-    $('working-elapsed').textContent = '0s';
-  }
+  const avatar = $('thinking-avatar');
+  avatar.dataset.tip = active ? 'Rohost is working…' : 'Rohost';
+  avatar.setAttribute('aria-label',
+    active ? 'Rohost is working' : 'Rohost');
 }
 
 /* ---------- navigation ---------- */
@@ -698,7 +687,6 @@ async function submitText(text) {
     chipsRow.appendChild(el);
     while (chipsRow.children.length > 6) chipsRow.firstChild.remove();
     chips.push({label, el, done: false});
-    setWorkingLabel(label + '…');
     scrollChat();
   }
   function finishChip(chip) {

@@ -79,7 +79,7 @@ class WebUiTest(unittest.TestCase):
         self.assertNotIn("M" + "use", PAGE)
 
     def test_logo_mark_and_favicon(self):
-        self.assertEqual(PAGE.count('class="logo-mark mascot"'), 2)
+        self.assertEqual(PAGE.count('class="logo-mark mascot"'), 3)
         self.assertIn('rel="icon"', PAGE)
         self.assertIn("data:image/svg+xml,", PAGE)
         logo = Path(__file__).resolve().parent.parent / "assets" / "logo.svg"
@@ -124,7 +124,7 @@ class WebUiTest(unittest.TestCase):
         self.assertNotIn("M" + "use", PAGE)
 
     def test_animated_mascot_logo(self):
-        self.assertEqual(PAGE.count('class="logo-mark mascot"'), 2)
+        self.assertEqual(PAGE.count('class="logo-mark mascot"'), 3)
         for marker in ("m-bob", "m-eye", "m-arm", "m-spark",
                        "mascot-bob", "mascot-blink", "mascot-wave",
                        "mascot-spin", "body.working .mascot",

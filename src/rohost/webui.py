@@ -134,6 +134,28 @@ body.working .mascot .m-spark{opacity:1;animation:mascot-spin 1.1s linear infini
 @keyframes mascot-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
 @keyframes mascot-wave{0%,100%{transform:rotate(0)}50%{transform:rotate(-24deg)}}
 @keyframes mascot-spin{to{transform:rotate(360deg)}}
+/* thinking state: small round mascot avatar floating top-center.
+   Animates while working (body.working mascot rules above) with a soft
+   ring pulse; no activity text, tiny label on hover only. */
+#thinking-avatar{position:fixed;top:14px;left:50%;z-index:55;width:46px;
+  height:46px;border-radius:50%;display:grid;place-items:center;
+  background:var(--surface2);color:var(--text);border:1px solid var(--border);
+  box-shadow:var(--shadow);transform:translateX(-50%);
+  transition:width .25s var(--ease),height .25s var(--ease)}
+#thinking-avatar .mascot{width:34px;height:34px}
+#thinking-avatar::before{content:"";position:absolute;inset:-1px;
+  border-radius:50%;border:2px solid var(--muted);opacity:0;pointer-events:none}
+body.working #thinking-avatar{width:54px;height:54px}
+body.working #thinking-avatar::before{animation:ring-pulse 1.6s ease-out infinite}
+@keyframes ring-pulse{0%{transform:scale(1);opacity:.55}
+  100%{transform:scale(1.45);opacity:0}}
+#thinking-avatar::after{content:attr(data-tip);position:absolute;
+  top:calc(100% + 8px);left:50%;transform:translate(-50%,-3px);
+  background:var(--surface2);color:var(--muted);border:1px solid var(--border);
+  border-radius:99px;padding:3px 11px;font-size:12px;white-space:nowrap;
+  opacity:0;visibility:hidden;transition:.18s;pointer-events:none}
+#thinking-avatar:hover::after{opacity:1;visibility:visible;
+  transform:translate(-50%,0)}
 .brand h1{font-size:17px;margin:0;letter-spacing:-.02em;font-weight:680}
 .brand .sub{font-size:12px;color:var(--muted)}
 .new-chat{width:100%;padding:11px;border:0;border-radius:999px;color:var(--on-accent);
@@ -508,6 +530,7 @@ a:focus-visible,select:focus-visible{
   #copilot-pill-header-text{display:none}
 }
 </style></head><body>
+<div id="thinking-avatar" data-tip="Rohost" role="status" aria-label="Rohost"><svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="m-bob"><path d="M9 29 L32 11 L55 29"/><path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/><circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/><circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/><path d="M27.5 44 Q32 47.5 36.5 44"/><path class="m-arm" d="M47 41 Q54 38 55.5 30"/><path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14 l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/></g></svg></div>
 
 <aside id="sidebar">
   <div class="brand"><div class="avatar"><svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="m-bob"><path d="M9 29 L32 11 L55 29"/><path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/><circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/><circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/><path d="M27.5 44 Q32 47.5 36.5 44"/><path class="m-arm" d="M47 41 Q54 38 55.5 30"/><path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14 l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/></g></svg></div>
@@ -1067,40 +1090,19 @@ function revealCopy(msg){
       makeCopyBtn(()=>msg.dataset.copyText??msg.textContent));
   }
 }
-/* mascot working state while Rohost is thinking/streaming */
-let workingCount=0,workingSince=null,workingTimer=null;
+/* thinking state: body.working animates the top-center mascot avatar
+   (faster bob, spinning spark, ring pulse). Activity text stays in the
+   small chips in the chat stream, never on the avatar. */
+let workingCount=0;
 function setWorking(on){
   workingCount=Math.max(0,workingCount+(on?1:-1));
   const active=workingCount>0;
   document.body.classList.toggle('working',active);
-  let ov=document.getElementById('working-overlay');
-  if(!ov){
-    ov=document.createElement('div');ov.id='working-overlay';
-    ov.style.cssText='position:fixed;inset:0;z-index:55;display:flex;'
-      +'align-items:center;justify-content:center;pointer-events:none;'
-      +'opacity:0;visibility:hidden;transition:.25s';
-    const card=document.createElement('div');
-    card.style.cssText='text-align:center;padding:26px 38px;border-radius:30px;'
-      +'background:rgba(30,30,30,.88);border:1px solid rgba(255,255,255,.14);'
-      +'box-shadow:0 24px 70px rgba(0,0,0,.5);backdrop-filter:blur(10px);color:#f5f5f7';
-    const m=document.querySelector('.mascot');
-    if(m){const c=m.cloneNode(true);c.style.cssText='width:104px;height:104px';card.appendChild(c);}
-    const label=document.createElement('div');label.id='working-label';
-    label.textContent='Rohost is working…';
-    label.style.cssText='font-size:17px;font-weight:650;margin-top:6px';
-    const el=document.createElement('div');el.id='working-elapsed';
-    el.textContent='0s';el.style.cssText='opacity:.65;font-size:13.5px';
-    card.append(label,el);ov.appendChild(card);document.body.appendChild(ov);
+  const avatar=document.getElementById('thinking-avatar');
+  if(avatar){
+    avatar.dataset.tip=active?'Rohost is working…':'Rohost';
+    avatar.setAttribute('aria-label',active?'Rohost is working':'Rohost');
   }
-  ov.style.opacity=active?'1':'0';
-  ov.style.visibility=active?'visible':'hidden';
-  if(active&&!workingSince){
-    workingSince=Date.now();
-    workingTimer=setInterval(()=>{
-      const el=document.getElementById('working-elapsed');
-      if(el)el.textContent=Math.round((Date.now()-workingSince)/1000)+'s';
-    },500);
-  }else if(!active){workingSince=null;clearInterval(workingTimer);}
 }
 function addTyping(){
   setWorking(true);
