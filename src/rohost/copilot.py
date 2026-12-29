@@ -41,18 +41,58 @@ def _role_context() -> str:
     return role.read_text() if role.exists() else ""
 
 
+# Prompt-size caps: a bigger prompt means a slower first reply, so only
+# essentials are injected. Simple chat gets a leaner slice than real work.
+MAX_MEMORIES = 12
+MAX_MEMORY_CHARS = 240
+MAX_MEMORY_SECTION = 2500
+MAX_GOALS = 8
+MAX_GOAL_DETAIL_CHARS = 160
+MAX_ROLE_CHARS = 1500
+
+_ACTION_WORDS = (
+    "plan", "file", "code", "remember", "goal", "schedule", "email",
+    "search", "create", "fix", "write", "send", "book", "check", "build",
+    "run", "open", "delete", "update", "review", "research", "remind",
+)
+
+
+def _is_simple_chat(request: str) -> bool:
+    text = (request or "").strip().lower()
+    return len(text) <= 120 and not any(w in text for w in _ACTION_WORDS)
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def build_prompt(request: str, memories: list[dict], goals: list[dict]) -> str:
+    simple = _is_simple_chat(request)
     parts = [PREAMBLE]
     role = _role_context()
     if role:
-        parts.append(role)
-    if memories:
-        parts.append("## What you remember about the user\n" +
-                     "\n".join(f"- {m['text']}" for m in memories))
-    if goals:
-        parts.append("## Active goals\n" +
-                     "\n".join(f"- {g['title']}" + (f": {g['detail']}" if g["detail"] else "")
-                               for g in goals))
+        parts.append(_clip(role, 600 if simple else MAX_ROLE_CHARS))
+    mem_cap = 5 if simple else MAX_MEMORIES
+    section_cap = 1200 if simple else MAX_MEMORY_SECTION
+    lines, used = [], 0
+    for m in (memories or [])[:mem_cap]:
+        line = "- " + _clip(m.get("text", ""), MAX_MEMORY_CHARS)
+        if used + len(line) > section_cap:
+            break
+        lines.append(line)
+        used += len(line)
+    if lines:
+        parts.append("## What you remember about the user\n" + "\n".join(lines))
+    goal_cap = 3 if simple else MAX_GOALS
+    goal_lines = []
+    for g in (goals or [])[:goal_cap]:
+        line = "- " + _clip(g.get("title", ""), 120)
+        if g.get("detail") and not simple:
+            line += ": " + _clip(g["detail"], MAX_GOAL_DETAIL_CHARS)
+        goal_lines.append(line)
+    if goal_lines:
+        parts.append("## Active goals\n" + "\n".join(goal_lines))
     parts.append(f"## User request\n{request}")
     return "\n\n".join(parts)
 
@@ -101,7 +141,8 @@ def run(request: str, memories: list[dict], goals: list[dict],
         log("copilot", "run skipped — Copilot CLI not installed/linked")
         return 127, INSTALL_HINT
     log("copilot", f"run started (prompt {len(prompt)} chars, "
-                   f"timeout {timeout}s)")
+                   f"{len(memories or [])} memories, "
+                   f"{len(goals or [])} goals, timeout {timeout}s)")
     started = time.monotonic()
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,

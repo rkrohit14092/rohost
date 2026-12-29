@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import copilot
+from .fastpath import quick_reply
 from .log import log, snippet
 from .local_brain import brain, run_local
 from .store import Store
@@ -493,9 +494,14 @@ function addMsg(text,who){
 }
 function addTyping(){
   const m=addMsg('','agent');
-  m.innerHTML='<span class="typing"><i></i><i></i><i></i></span>';
+  m.innerHTML='<span class="typing"><i></i><i></i><i></i></span> '+
+    '<span class="elapsed">Thinking… 0s</span>';
+  const t0=Date.now(),el=m.querySelector('.elapsed');
+  m._timer=setInterval(()=>{if(el)el.textContent=
+    'Thinking… '+Math.round((Date.now()-t0)/1000)+'s'},1000);
   scroll();return m;
 }
+function stopTyping(m){if(m&&m._timer){clearInterval(m._timer);m._timer=null}}
 async function submit(){
   const text=q.value.trim();if(!text)return;
   q.value='';q.style.height='auto';$('send').disabled=true;
@@ -509,9 +515,10 @@ async function submit(){
         headers:{'Content-Type':'application/json'},
         body:JSON.stringify({text})})).json();
     }finally{clearTimeout(timer)}
+    stopTyping(wait);
     wait.textContent=r.reply||'Rohost returned an empty reply. '+
       'Check Settings: is Copilot linked?';
-  }catch(e){
+  }catch(e){stopTyping(wait);
     wait.textContent=(e&&e.name==='AbortError')
       ? 'That took too long and timed out. Copilot may not be linked yet — '+
         'open Settings and use "Link Copilot", then try again.'
@@ -532,9 +539,10 @@ $('file').onchange=async e=>{
   try{
     await fetch('/api/upload?name='+encodeURIComponent(f.name),
       {method:'POST',body:f});
+    stopTyping(wait);
     wait.textContent='Saved "'+f.name+'" to your local workspace. '+
       'Ask me anything about it.';
-  }catch(err){wait.textContent='Upload failed: '+err}
+  }catch(err){stopTyping(wait);wait.textContent='Upload failed: '+err}
   e.target.value='';scroll();
 };
 
@@ -922,13 +930,19 @@ def state_payload(store: Store) -> dict:
 
 def ask(store: Store, text: str) -> str:
     log("chat", f'ask received: "{snippet(text)}" ({len(text or "")} chars)')
+    started = time.monotonic()
+    fast = quick_reply(text)
+    if fast is not None:
+        log("chat", f"fast-path reply in "
+                    f"{(time.monotonic()-started)*1000:.0f}ms (no Copilot run)")
+        return fast
     if brain() != "local" and not copilot.copilot_available():
         log("chat", "no reply — Copilot not linked yet")
         return ("Hi! I'm Rohost, but my brain isn't linked yet. "
                 "Open Settings and click \"Link Copilot\" "
                 "(install first with: npm install -g @github/copilot), "
                 "approve on GitHub, then ask me again.")
-    memories, goals = store.recall(limit=30), store.goal_list()
+    memories, goals = store.recall(limit=12), store.goal_list()
     runner = run_local if brain() == "local" else copilot.run
     try:
         code, out = runner(text, memories, goals)
@@ -945,7 +959,8 @@ def ask(store: Store, text: str) -> str:
         return ("Copilot returned an empty reply (exit "
                 f"{code}). It may not be linked yet — open Settings and "
                 "use \"Link Copilot\", then try again.")
-    log("chat", f"reply sent ({len(out)} chars)")
+    log("chat", f"reply sent ({len(out)} chars) in "
+                f"{time.monotonic()-started:.1f}s total")
     return out
 
 
