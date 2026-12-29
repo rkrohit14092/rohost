@@ -1,9 +1,9 @@
 # Corporate deployment
 
-Built for corporate environments that already license **Muse**
+Built for corporate environments that already license **Copilot**
 for their users.
 
-- **Brain: always Muse.** The user signs in once (`rohost login`,
+- **Brain: always Copilot.** The user signs in once (`rohost login`,
   their corporate Copilot account); every action after that is Copilot
   thinking, Rohost executing.
 - **Body: fully local.** Memory, storage, goals, files, browser profile,

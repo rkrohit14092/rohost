@@ -1,4 +1,4 @@
-"""Muse hookup: the brain.
+"""Copilot hookup: the brain.
 
 Copilot CLI runs headless with `copilot -p "<prompt>"`, a custom agent
 (--agent), MCP servers (~/.copilot/mcp-config.json), skills and instruction
@@ -17,7 +17,7 @@ DEFAULT_ALLOW = ["write", "shell(git:*)", "shell(ls:*)", "shell(cat:*)"]
 DEFAULT_DENY = ["shell(rm)", "shell(git push)", "shell(sudo)"]
 
 PREAMBLE = """Never ask for passwords, OTPs or API keys in chat. Direct the user to the OS-keychain vault (rohost vault set) or a headed browser login instead. You are Rohost, an open-source personal agent running on
-Muse. You work for one person: the user. Act, don't just advise:
+Copilot. You work for one person: the user. Act, don't just advise:
 do the work with your tools, verify the result, then report briefly.
 
 Rules:
@@ -79,7 +79,7 @@ def copilot_available() -> bool:
 
 
 INSTALL_HINT = (
-    "Muse not found. Install and sign in:\n"
+    "Copilot not found. Install and sign in:\n"
     "  npm install -g @github/copilot\n"
     "  copilot login\n"
     "Then re-run. (`rohost ask --dry-run` shows the exact command without it.)"

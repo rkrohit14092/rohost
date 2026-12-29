@@ -1,7 +1,7 @@
 """Local brain — for corporate / air-gapped environments.
 
 Rohost's main purpose is running inside a corporate environment where storage,
-memory, and work stay LOCAL. Muse is a cloud brain: prompts leave
+memory, and work stay LOCAL. Copilot is a cloud brain: prompts leave
 the machine. So Rohost also supports a fully local brain:
 
   ROHOST_BRAIN=local

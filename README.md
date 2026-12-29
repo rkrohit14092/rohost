@@ -1,16 +1,16 @@
 # Rohost 
 
-**An open-source personal agent — Muse is the brain, this repo is the body.**
+**An open-source personal agent — Copilot is the brain, this repo is the body.**
 
 A real personal agent remembers you, tracks your goals, works in the
 background, uses your accounts, and asks before anything consequential.
 
 Rohost rebuilds that experience in the open, on top of a subscription
-many developers already have — **Muse**:
+many developers already have — **Copilot**:
 
 ```
         ┌─────────────────────────────────────────────┐
-        │              Muse (brain)           │
+        │              Copilot (brain)           │
         │  CLI headless · custom agent · skills · MCP │
         └───────────────▲───────────────┬─────────────┘
               prompt +  │               │ tool calls
@@ -100,6 +100,6 @@ MIT licensed. Built by Rohit Kumar.
 
 ## Independence
 
-The brain is Muse under the user's own license;
+The brain is Copilot under the user's own license;
 the body — memory, storage, scheduling, browser, approvals — is this
 open-source code running locally.

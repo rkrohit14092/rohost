@@ -6,13 +6,13 @@ A personal agent is not one model call. It is a model **plus** a runtime: persis
 memory, a computer, a browser with your logins, connectors to your accounts,
 scheduling, channels to reach you, subagents, and an approval system.
 
-Muse gives us the model and an agentic harness (tool use, MCP,
+Copilot gives us the model and an agentic harness (tool use, MCP,
 custom agents, skills, headless mode). It does **not** give us the runtime.
 So Rohost is the runtime:
 
 | Layer | Provided by | Notes |
 |---|---|---|
-| Reasoning + tool loop | Muse | `copilot -p` headless, `--agent=rohost` |
+| Reasoning + tool loop | Copilot | `copilot -p` headless, `--agent=rohost` |
 | Persona + rules | `.github/agents/rohost.agent.md` | ask-first boundaries, style |
 | Playbooks | `.github/skills/*/SKILL.md` | loaded on demand by Copilot |
 | Memory / goals / schedules | Rohost (SQLite, local) | injected into prompts + exposed via MCP |

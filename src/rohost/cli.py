@@ -69,13 +69,13 @@ def cmd_tick(store, args) -> int:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="rohost", description="Rohost — "
-                                "open-source personal agent on Muse")
+                                "open-source personal agent on Copilot")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("init", help="create ~/.rohost and show next steps")
     sub.add_parser("doctor", help="check Copilot CLI hookup")
-    sub.add_parser("login", help="link Muse (only sign-in; Rohost has no own login)")
+    sub.add_parser("login", help="link Copilot (only sign-in; Rohost has no own login)")
     su = sub.add_parser("setup", help="one-command setup: init + proactive + service")
     su.add_argument("--role", choices=["developer","pm","support","qa","hr","sales"])
 
@@ -158,7 +158,7 @@ def main(argv=None) -> int:
         import shutil, subprocess
         if not shutil.which("copilot"):
             print(copilot.INSTALL_HINT); return 1
-        print("Signing in to Muse — your corporate license "
+        print("Signing in to Copilot — your corporate license "
               "account. Memory/storage stay local; Copilot is the brain.")
         return subprocess.run(["copilot", "login"]).returncode
     if args.cmd == "doctor":

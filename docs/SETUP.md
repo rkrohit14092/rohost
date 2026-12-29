@@ -1,10 +1,10 @@
 # Local setup (5 minutes)
 
-Prerequisites: Python 3.10+, Node.js (for Copilot CLI), a Muse
+Prerequisites: Python 3.10+, Node.js (for Copilot CLI), a Copilot
 license (corporate or personal).
 
 ```bash
-# 1. Brain — Muse
+# 1. Brain — Copilot
 npm install -g @github/copilot
 
 # 2. Body — Rohost

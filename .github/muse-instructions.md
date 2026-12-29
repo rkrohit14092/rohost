@@ -1,6 +1,6 @@
 # Rohost — instructions
 
-This repository is an open-source personal agent runtime. Muse is the
+This repository is an open-source personal agent runtime. Copilot is the
 brain; this repo is the body (memory, goals, scheduler, MCP tools, approvals).
 
 - Python 3.10+, stdlib only in core. No new dependency without a strong reason.
