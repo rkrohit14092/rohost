@@ -129,6 +129,13 @@ if(sb==='expanded')document.documentElement.dataset.sidebar='expanded'}catch(e){
         <span class="path">rohost doctor</span></p>
     </div>
 
+    <div class="card"><div class="t">Saved sign-ins</div>
+      <div class="d" id="signins-note">Passwords live only in your
+        OS keychain — never in Rohost files, chat, or logs. When a
+        site asks Rohost to sign in, you approve it here first.</div>
+      <div id="signins-list"><div class="d">Loading…</div></div>
+    </div>
+
     <div class="card"><div class="t">Appearance</div>
       <div class="d">Pick a look. Your choice is remembered on this machine.</div>
       <div class="preset-grid" id="preset-grid" role="group" aria-label="Appearance presets"></div>
@@ -213,6 +220,27 @@ if(sb==='expanded')document.documentElement.dataset.sidebar='expanded'}catch(e){
     <div id="bp-log"></div>
   </div>
 </aside>
+</div>
+<div id="signin-overlay" style="display:none" role="dialog"
+  aria-modal="true" aria-labelledby="signin-title">
+  <div class="signin-card">
+    <div class="t" id="signin-title">Sign in required</div>
+    <div class="d" id="signin-desc"></div>
+    <label class="signin-field">Username
+      <input id="signin-username" type="text" autocomplete="username"
+        spellcheck="false"></label>
+    <label class="signin-field">Password
+      <input id="signin-password" type="password"
+        autocomplete="current-password"></label>
+    <p class="meta" id="signin-note"></p>
+    <p class="meta signin-error" id="signin-error" style="display:none"></p>
+    <div class="row">
+      <button type="button" class="btn primary" id="signin-submit">
+        Save &amp; sign in</button>
+      <button type="button" class="btn danger" id="signin-cancel">
+        Cancel</button>
+    </div>
+  </div>
 </div>
 <script src="/app.js"></script>
 </body></html>

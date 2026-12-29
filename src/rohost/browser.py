@@ -305,13 +305,151 @@ def _capture(page) -> None:
         log("browser", f"screenshot capture FAILED: {e}")
 
 
+def _has_password_field(page) -> bool:
+    try:
+        return bool(page.evaluate(
+            "() => [...document.querySelectorAll("
+            "'input[type=password]')].some(e => {"
+            " const r = e.getBoundingClientRect();"
+            " const s = getComputedStyle(e);"
+            " return r.width > 0 && r.height > 0"
+            "   && s.visibility !== 'hidden' && s.display !== 'none'; })"))
+    except Exception:  # noqa: BLE001 — detection aid only
+        return False
+
+
+def _signin_info(page) -> dict | None:
+    """Sign-in page? Worker thread only. Screenshot is captured
+    before this runs, so the panel shows the sign-in page live."""
+    from .signins import detect_signin, site_key
+    try:
+        url, title = page.url, page.title()
+    except Exception:  # noqa: BLE001
+        return None
+    if detect_signin(url, title, _has_password_field(page)):
+        return {"site": site_key(url), "url": url, "title": title,
+                "status": "sign-in-required"}
+    return None
+
+
 def _snapshot(page) -> dict:
     text = page.inner_text("body")[:8000]
     links = page.eval_on_selector_all(
         "a[href]", "els => els.slice(0,80).map(e => "
         "({text: e.innerText.trim().slice(0,80), href: e.href}))")
-    return {"url": page.url, "title": page.title(),
+    snap = {"url": page.url, "title": page.title(),
             "text": text, "links": links}
+    info = _signin_info(page)
+    if info:
+        snap["signin"] = info
+    return snap
+
+
+_USERNAME_SELECTORS = (
+    "input[autocomplete='username']", "input[type='email']",
+    "input[name*='user' i]", "input[id*='user' i]",
+    "input[name*='email' i]", "input[id*='email' i]",
+    "input[name*='login' i]", "input[id*='login' i]",
+)
+_SUBMIT_SELECTORS = (
+    "button[type='submit']", "input[type='submit']",
+    "button:has-text('Sign in')", "button:has-text('Log in')",
+    "button:has-text('Login')", "button:has-text('Continue')",
+)
+
+
+def _fill_first(page, selectors, value, timeout=5000) -> bool:
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if loc.is_visible(timeout=500):
+                loc.fill(value, timeout=timeout)
+                return True
+        except Exception:  # noqa: BLE001 — try the next selector
+            continue
+    return False
+
+
+def fill_signin(url: str, username: str, password: str) -> dict:
+    """Fill + submit the sign-in form on the current page.
+
+    Called only after the secure card / approval card. The password
+    is never logged or recorded — only site + username are."""
+    from .signins import site_key
+    site = site_key(url)
+    if _state["takeover"]:
+        return {"error": "paused: you have taken over the browser. "
+                         "Hand it back in the browser panel to resume."}
+    ready = readiness()
+    if not ready["ready"]:
+        return {"error": ready["hint"]}
+    _record("sign-in", f"{site} as {username}")
+
+    def job():
+        page = _ensure(False)
+        if site_key(page.url) != site or not _has_password_field(page):
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        # Some flows are two-step: username first, password next.
+        _fill_first(page, _USERNAME_SELECTORS, username)
+        if not _has_password_field(page):
+            for sel in _SUBMIT_SELECTORS:
+                try:
+                    loc = page.locator(sel).first
+                    if loc.is_visible(timeout=500):
+                        loc.click(timeout=5000)
+                        break
+                except Exception:  # noqa: BLE001
+                    continue
+            try:
+                page.wait_for_selector("input[type='password']",
+                                       state="visible", timeout=10000)
+            except Exception:  # noqa: BLE001
+                pass
+            _fill_first(page, _USERNAME_SELECTORS, username)
+        if not _fill_first(page, ("input[type='password']",), password):
+            _capture(page)
+            return {"error": f"could not find the password field on "
+                             f"{site}; Take over in the Browser panel "
+                             "to sign in yourself this once",
+                    "url": page.url}
+        submitted = False
+        for sel in _SUBMIT_SELECTORS:
+            try:
+                loc = page.locator(sel).first
+                if loc.is_visible(timeout=500):
+                    loc.click(timeout=10000)
+                    submitted = True
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        if not submitted:
+            page.keyboard.press("Enter")
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=30000)
+        except Exception:  # noqa: BLE001 — SPA may not navigate
+            pass
+        page.wait_for_timeout(800)
+        _capture(page)
+        _refresh_page_info()
+        snap = _snapshot(page)
+        if snap.get("signin"):
+            _record("sign-in failed", f"{site} still on sign-in page")
+            return {"error": f"sign-in to {site} did not go through "
+                             "(wrong password, or a verification step "
+                             "is showing). Check the Browser panel; "
+                             "update the saved sign-in in Settings if "
+                             "the password changed.",
+                    "url": snap["url"], "title": snap["title"],
+                    "text": snap["text"]}
+        _record("signed in", f"{site} as {username}")
+        return snap
+
+    try:
+        return _submit(job)
+    except Exception as e:  # noqa: BLE001
+        _record("error", f"sign-in to {site} failed")
+        log("browser", f"sign-in FAILED for {site}: {e}")
+        return {"error": f"sign-in to {site} failed: {e}"}
 
 
 # --------------------------------------------------------------------------

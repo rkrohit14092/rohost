@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL, text TEXT NOT NULL, created TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_conversation
     ON messages(conversation_id, id);
+CREATE TABLE IF NOT EXISTS signin_requests (
+    id INTEGER PRIMARY KEY, site TEXT NOT NULL, url TEXT NOT NULL,
+    title TEXT DEFAULT '', status TEXT DEFAULT 'pending',
+    created TEXT NOT NULL);
 """
 
 
@@ -345,6 +349,51 @@ class Store:
         return {"id": aid, "action": row["action"],
                 "payload": _j.loads(row["payload"]),
                 "status": "approved" if approve else "denied"}
+
+    # -- secure sign-in requests ---------------------------------------
+    # A row exists only while Rohost waits for the user to fill the
+    # credential card in the UI. It NEVER holds a username/password:
+    # the password goes straight from the card POST into the OS
+    # keychain (see signins.py), so nothing secret lands in SQLite,
+    # chat history, or logs.
+    def signin_request_add(self, site: str, url: str,
+                           title: str = "") -> int:
+        cur = self.conn.execute(
+            "INSERT INTO signin_requests(site,url,title,created) "
+            "VALUES(?,?,?,?)", (site, url, title, _now().isoformat()))
+        self.conn.commit()
+        log("signin", f"#{cur.lastrowid} credential card shown for {site}")
+        return cur.lastrowid
+
+    def signin_request_list(self, status: str = "pending") -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM signin_requests WHERE status=? ORDER BY id",
+            (status,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def signin_request_get(self, rid: int) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM signin_requests WHERE id=?", (rid,)).fetchone()
+        return dict(row) if row else None
+
+    def signin_request_status(self, rid: int) -> str | None:
+        row = self.conn.execute(
+            "SELECT status FROM signin_requests WHERE id=?",
+            (rid,)).fetchone()
+        return row["status"] if row else None
+
+    def signin_request_set(self, rid: int, status: str,
+                           only_from: str | None = None) -> bool:
+        if only_from:
+            cur = self.conn.execute(
+                "UPDATE signin_requests SET status=? "
+                "WHERE id=? AND status=?", (status, rid, only_from))
+        else:
+            cur = self.conn.execute(
+                "UPDATE signin_requests SET status=? WHERE id=?",
+                (status, rid))
+        self.conn.commit()
+        return cur.rowcount > 0
 
     def _mirror_memory(self, text: str = "") -> None:
         """Files are source of truth: append to MEMORY.md + daily note."""

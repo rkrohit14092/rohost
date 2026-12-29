@@ -43,7 +43,7 @@ copilot login
 
 # 2. The body
 git clone <this-repo> rohost && cd rohost
-pip install -e ".[browser]"
+pip install -e ".[browser,vault]"
 playwright install chromium
 rohost setup --role developer
 
@@ -76,7 +76,7 @@ node ui/server.mjs              # Node UI only (expects a backend on 8766)
 cd ui && npm start              # same, via package.json
 ```
 
-Updating: `git pull`, `pip install -e ".[browser]"`, restart
+Updating: `git pull`, `pip install -e ".[browser,vault]"`, restart
 `rohost ui`. The build stamp under the composer (and in
 Settings → About) shows exactly which build is serving; pages are
 served no-cache, and if an older `rohost ui` still holds the port,

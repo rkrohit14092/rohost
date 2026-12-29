@@ -142,9 +142,11 @@ async function refreshState() {
     + esc(j.schedule) + ' · next ' + esc(j.next_run) + '\n' + esc(j.prompt)
     + '</div></div>', 'Nothing scheduled. Ask Rohost to check something daily.');
   lastApprovals = s.approvals || [];
-  badge('approvals', lastApprovals.length);
+  badge('approvals', lastApprovals.length + (s.signin_requests || []).length);
+  renderSigninCard((s.signin_requests || [])[0] || null, s.vault);
   items($('list-approvals'), lastApprovals, (a) =>
-    '<div class="item"><div class="t">' + esc(a.action) + '</div><div class="d">'
+    '<div class="item"><div class="t">'
+    + esc((a.payload && a.payload.action) || a.action) + '</div><div class="d">'
     + esc(JSON.stringify(a.payload, null, 1)) + '</div>'
     + '<div class="row"><button class="btn primary" data-approve="' + a.id
     + '">Approve</button><button class="btn danger" data-deny="' + a.id
@@ -165,6 +167,78 @@ async function refreshState() {
       Number(b.dataset.approve || b.dataset.deny), !!b.dataset.approve);
   });
 }
+/* ---------- secure sign-in card ----------
+   Appears live (state poll) when the browser lands on a sign-in
+   page with no saved credential. The password is POSTed only to
+   the localhost backend, which stores it in the OS keychain; it
+   is never shown, logged, or kept in the page after submit. */
+let signinCardId = null;
+function renderSigninCard(req, vaultInfo) {
+  const overlay = $('signin-overlay');
+  if (!req) {
+    if (signinCardId !== null) {
+      signinCardId = null;
+      $('signin-password').value = '';
+      overlay.style.display = 'none';
+    }
+    return;
+  }
+  if (signinCardId === req.id) return;  // already showing; keep typing
+  signinCardId = req.id;
+  const store = (vaultInfo && vaultInfo.store) || 'OS keychain';
+  $('signin-title').textContent = 'Sign in to ' + req.site;
+  $('signin-desc').textContent = 'Rohost reached the ' + req.site
+    + ' sign-in page and needs your credentials to continue. '
+    + 'The page is live in the Browser panel.';
+  $('signin-note').textContent = 'Saved in ' + store
+    + ' on this machine only — never in chat, files, or logs. '
+    + 'Next time Rohost will ask your approval and sign in itself.';
+  $('signin-error').style.display = 'none';
+  $('signin-username').value = '';
+  $('signin-password').value = '';
+  overlay.style.display = 'flex';
+  setBrowserPanel(true);
+  $('signin-username').focus();
+}
+async function submitSignin() {
+  if (signinCardId === null) return;
+  const username = $('signin-username').value.trim();
+  const passwordEl = $('signin-password');
+  const password = passwordEl.value;
+  passwordEl.value = '';  // clear immediately, whatever happens
+  try {
+    const r = await post('/api/signin',
+      {id: signinCardId, username, password});
+    if (r.error) {
+      const err = $('signin-error');
+      err.textContent = r.error;
+      err.style.display = '';
+      return;
+    }
+    signinCardId = null;
+    $('signin-overlay').style.display = 'none';
+    addMsg('agent', r.note || 'Signing in…');
+  } catch (e) {
+    const err = $('signin-error');
+    err.textContent = 'Could not reach Rohost: ' + e.message;
+    err.style.display = '';
+  }
+  refreshState();
+}
+$('signin-submit').onclick = submitSignin;
+$('signin-password').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') submitSignin();
+});
+$('signin-cancel').onclick = async () => {
+  if (signinCardId === null) return;
+  $('signin-password').value = '';
+  try { await post('/api/signin', {id: signinCardId, cancel: true}); }
+  catch (e) { /* card expires server-side anyway */ }
+  signinCardId = null;
+  $('signin-overlay').style.display = 'none';
+  refreshState();
+};
+
 async function decideApproval(id, approve) {
   try {
     const r = await post('/api/approve', {id, approve});
@@ -708,6 +782,28 @@ async function loadSettings() {
     : 'Not ready: ' + (br.detail || 'browser check unavailable');
   $('browser-fix').style.display = br.ready ? 'none' : '';
   $('browser-fix').textContent = (br.fix || []).join('\n');
+  const vaultInfo = s.vault || {};
+  $('signins-note').textContent = vaultInfo.available
+    ? 'Passwords live only in ' + (vaultInfo.store || 'your OS keychain')
+      + ' — never in Rohost files, chat, or logs. When a site asks '
+      + 'Rohost to sign in, you approve it first.'
+    : 'No ' + (vaultInfo.store || 'OS keychain') + ' is available, so '
+      + 'Rohost will not store passwords. Install rohost[vault] and '
+      + 'restart to enable saved sign-ins.';
+  items($('signins-list'), s.signins, (r) =>
+    '<div class="item"><div class="t">' + esc(r.site) + '</div>'
+    + '<div class="d">Username: ' + esc(r.username) + '</div>'
+    + '<div class="row"><button class="btn danger" data-signin-del="'
+    + esc(r.site) + '">Delete saved sign-in</button></div></div>',
+    'No saved sign-ins yet. Rohost will offer to save one the first '
+    + 'time a site asks it to sign in.');
+  document.querySelectorAll('[data-signin-del]').forEach((b) => {
+    b.onclick = async () => {
+      try { await post('/api/signins/delete',
+        {site: b.dataset.signinDel}); } catch (e) { /* reload shows truth */ }
+      loadSettings();
+    };
+  });
   items($('persona-list'), s.persona, (p) =>
     '<div class="skill-row"><b>' + esc(p.file || p.name) + '</b><span>'
     + esc(p.description || '') + ' <span class="path">' + esc(p.path || '')

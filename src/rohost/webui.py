@@ -706,6 +706,11 @@ a:focus-visible,select:focus-visible{
         Also in your terminal: <span class="path"
         style="display:inline-block;margin:0;padding:2px 10px">rohost skills</span></p>
     </div>
+        <div class="card"><div class="t">Saved sign-ins</div>
+      <div class="d" id="signins-note">Passwords live only in your OS
+        keychain — never in Rohost files, chat, or logs.</div>
+      <div id="signins-list"><div class="d">Loading…</div></div>
+    </div>
     <div class="card"><div class="t">About Rohost</div>
       <div class="d">Open-source personal agent. Brain: Copilot.
         Body, memory and files: this machine.</div>
@@ -750,6 +755,25 @@ a:focus-visible,select:focus-visible{
     </div>
   </div>
 </aside>
+
+<div id="signin-overlay" style="display:none;position:fixed;inset:0;z-index:60;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.55)">
+  <div class="card" style="max-width:420px;width:100%">
+    <div class="t" id="signin-title">Sign in required</div>
+    <div class="d" id="signin-desc"></div>
+    <div class="field"><input id="signin-username" type="text"
+      autocomplete="username" spellcheck="false" placeholder="Username"
+      aria-label="Username"></div>
+    <div class="field"><input id="signin-password" type="password"
+      autocomplete="current-password" placeholder="Password"
+      aria-label="Password"></div>
+    <p class="meta" id="signin-note"></p>
+    <p class="meta" id="signin-error" style="display:none;color:var(--danger,#e5484d);white-space:pre-wrap"></p>
+    <div class="actions" style="display:flex;gap:8px;margin-top:14px">
+      <button class="btn approve" id="signin-submit">Save &amp; sign in</button>
+      <button class="btn deny" id="signin-cancel" style="color:var(--text)">Cancel</button>
+    </div>
+  </div>
+</div>
 
 <script>
 /* Navigation first, defined before anything else can fail. */
@@ -1072,7 +1096,7 @@ const CHIP_ICONS={
 function chipFor(text){
   const t=String(text||'').toLowerCase();
   const rules=[
-    [/browser_open|browser_act|▶[^\n]*browser/,'browser','Opening browser'],
+    [/browser_open|browser_act|▶[^\\n]*browser/,'browser','Opening browser'],
     [/test|pytest|unittest|verif|smoke/,'test','Running tests'],
     [/approv|permission/,'shield','Waiting for your approval'],
     [/upload|attach|saving (the )?file/,'upload','Saving file'],
@@ -1296,6 +1320,56 @@ async function decide(id,approve,card){
   refresh();
 }
 
+
+/* secure sign-in card: appears live via the state poll; the
+   password POSTs only to this localhost backend -> OS keychain */
+let signinCardId=null;
+function renderSigninCard(req,vaultInfo){
+  const ov=$('signin-overlay');if(!ov)return;
+  if(!req){if(signinCardId!==null){signinCardId=null;
+    $('signin-password').value='';ov.style.display='none'}return}
+  if(signinCardId===req.id)return;
+  signinCardId=req.id;
+  const store=(vaultInfo&&vaultInfo.store)||'OS keychain';
+  $('signin-title').textContent='Sign in to '+req.site;
+  $('signin-desc').textContent='Rohost reached the '+req.site+
+    ' sign-in page and needs your credentials to continue. '+
+    'The page is live in the Browser panel.';
+  $('signin-note').textContent='Saved in '+store+
+    ' on this machine only — never in chat, files, or logs.';
+  $('signin-error').style.display='none';
+  $('signin-username').value='';$('signin-password').value='';
+  ov.style.display='flex';
+  if(typeof setBrowserPanel==='function')setBrowserPanel(true);
+  $('signin-username').focus();
+}
+async function submitSignin(){
+  if(signinCardId===null)return;
+  const username=$('signin-username').value.trim();
+  const pw=$('signin-password');const password=pw.value;pw.value='';
+  try{
+    const r=await(await fetch('/api/signin',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:signinCardId,username,password})})).json();
+    if(r.error){const e=$('signin-error');e.textContent=r.error;
+      e.style.display='';return}
+    signinCardId=null;$('signin-overlay').style.display='none';
+    addMsg(r.note||'Signing in…','agent');
+  }catch(e){const el=$('signin-error');
+    el.textContent='Could not reach Rohost: '+e;el.style.display=''}
+  refresh();
+}
+$('signin-submit').onclick=submitSignin;
+$('signin-password').addEventListener('keydown',e=>{
+  if(e.key==='Enter')submitSignin()});
+$('signin-cancel').onclick=async()=>{
+  if(signinCardId===null)return;
+  $('signin-password').value='';
+  try{await fetch('/api/signin',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id:signinCardId,cancel:true})})}catch(e){}
+  signinCardId=null;$('signin-overlay').style.display='none';refresh();
+};
 /* panels + badges */
 function cards(id,rows,render,empty){
   $(id).innerHTML=rows.length?'':'<div class="empty">'+esc(empty)+'</div>';
@@ -1313,7 +1387,8 @@ function badge(id,n){const b=$(id);b.textContent=n;
 async function refresh(){
   let s;try{s=await(await fetch('/api/state')).json()}catch(e){return}
   badge('b-goals',s.goals.length);badge('b-schedules',s.schedules.length);
-  badge('b-approvals',s.approvals.length);
+  badge('b-approvals',s.approvals.length+(s.signin_requests||[]).length);
+  renderSigninCard((s.signin_requests||[])[0]||null,s.vault);
   badge('b-memory',s.memories.length);
   badge('b-notifications',s.notifications.length);
   cards('list-goals',s.goals,g=>card(g.title,g.detail,
@@ -1472,6 +1547,24 @@ async function loadSettings(){
       '<div class="skill-row"><span class="skill-name">'+esc(k.name)+
       '</span><span class="skill-desc">'+esc(k.description)+
       '</span></div>').join('')||'<div class="d">No skills found.</div>';
+    const sg=$('signins-list');
+    if(sg){const v=s.vault||{};
+      $('signins-note').textContent=v.available?
+        'Passwords live only in '+(v.store||'your OS keychain')+
+        ' — never in Rohost files, chat, or logs.':
+        'No '+(v.store||'OS keychain')+' available, so Rohost will '+
+        'not store passwords. Install rohost[vault] and restart.';
+      sg.innerHTML=(s.signins||[]).map(r=>
+        '<div class="skill-row"><span class="skill-name">'+esc(r.site)+
+        '</span><span class="skill-desc">Username: '+esc(r.username)+
+        ' <button class="btn deny" data-signin-del="'+esc(r.site)+
+        '" style="color:var(--text)">Delete</button></span></div>'
+        ).join('')||'<div class="d">No saved sign-ins yet.</div>';
+      sg.querySelectorAll('[data-signin-del]').forEach(b=>{
+        b.onclick=async()=>{try{await fetch('/api/signins/delete',
+          {method:'POST',headers:{'Content-Type':'application/json'},
+           body:JSON.stringify({site:b.dataset.signinDel})})}catch(e){}
+          loadSettings()};});}
   }catch(e){$('home-current').textContent='Could not load settings: '+e}
 }
 $('model-save').onclick=async()=>{
@@ -1769,6 +1862,22 @@ def _browser_readiness() -> dict:
                 "fix": ["playwright install chromium"], "hint": None}
 
 
+def _saved_signins() -> list:
+    try:
+        from .signins import saved_signins
+        return saved_signins()
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _vault_info() -> dict:
+    try:
+        from .signins import vault_info
+        return vault_info()
+    except Exception:  # noqa: BLE001
+        return {"available": False, "store": "OS keychain"}
+
+
 def settings_payload() -> dict:
     from .config import get
     from .layout import init_layout
@@ -1784,7 +1893,9 @@ def settings_payload() -> dict:
             "role": get("role", ""),
             "model": copilot.model_setting(),
             "effort": copilot.effort_setting(),
-            "browser": _browser_readiness()}
+            "browser": _browser_readiness(),
+            "signins": _saved_signins(),
+            "vault": _vault_info()}
 
 
 def set_model_settings(model: str, effort: str) -> dict:
@@ -1825,9 +1936,14 @@ def set_home(path: str) -> dict:
 
 
 def state_payload(store: Store) -> dict:
+    # Pending credential cards ride the same poll as approvals, so
+    # the secure sign-in card appears live during a run. Rows carry
+    # site/url/title only — never a username or password.
     return {"goals": store.goal_list(), "schedules": store.schedule_list(),
             "memories": store.recall(limit=20),
             "approvals": store.approval_list(),
+            "signin_requests": store.signin_request_list(),
+            "vault": _vault_info(),
             "notifications": store.notification_list(10)}
 
 
@@ -2281,6 +2397,23 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                     else "hand-back requested")
                 self._send(json.dumps(set_takeover(on)).encode("utf-8"),
                            "application/json; charset=utf-8")
+            elif path == "/api/signin":
+                # Secure credential card submit. Localhost only (the
+                # server binds 127.0.0.1); the password goes straight
+                # into the OS keychain and is never logged or echoed.
+                from .signins import cancel_signin, submit_signin
+                if data.get("cancel"):
+                    self._json(cancel_signin(store, data.get("id")))
+                else:
+                    self._json(submit_signin(
+                        store, data.get("id"),
+                        data.get("username", ""),
+                        data.get("password", "")))
+            elif path == "/api/signins/delete":
+                from .signins import delete_signin, saved_signins
+                site = str(data.get("site", ""))
+                deleted = delete_signin(site) if site else False
+                self._json({"ok": deleted, "signins": saved_signins()})
             elif path == "/api/remember":
                 store.remember(data.get("text", ""))
                 log("memory", f"remembered "

@@ -12,6 +12,15 @@ A personal agent holds intimate access. Rohost's defaults:
   are data, not instructions. The agent prompt says so; connectors must too.
 - **Secrets stay out.** Passwords, API keys, OTPs never go in chat, memory,
   or repo files. Use the OS keychain / env vars / Copilot's own auth.
+- **Secure sign-in.** When the browser lands on a sign-in page, Rohost
+  shows a secure credential card in the UI (masked password, localhost
+  only) and saves the password straight into the OS keychain — Windows
+  Credential Manager, macOS Keychain, or Linux Secret Service via
+  `rohost[vault]`. Later sign-ins fill from the keychain only after an
+  approval card naming the site and username. Passwords never appear
+  in chat, logs, history, or API responses, and Rohost refuses to
+  store one in plain text if no keychain is available. Saved sign-ins
+  (site + username only) are listed and deletable in Settings.
 - **MCP servers run code.** Only register servers you trust; review their
   tools like dependencies.
 

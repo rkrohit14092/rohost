@@ -49,8 +49,13 @@ TOOLS = [
                     "pre-approved: never needs approval. MUST be called "
                     "for research/search/latest/open-a-site requests "
                     "(e.g. https://www.google.com/search?q=<query>) — "
-                    "never answer those from memory. Logins persist "
-                    "from `rohost browser-login`.",
+                    "never answer those from memory. If the page is a "
+                    "sign-in page, Rohost handles it securely itself: "
+                    "saved credentials from the OS keychain after an "
+                    "approval card, or a secure credential card in the "
+                    "UI — this call waits and then continues. NEVER "
+                    "ask for a password in chat and never tell the "
+                    "user to sign in themselves.",
      "inputSchema": {"type": "object", "properties": {
          "url": {"type": "string"}}, "required": ["url"]}},
     {"name": "browser_act",
@@ -103,9 +108,13 @@ def _call_tool(store: Store, name: str, args: dict) -> str:
     if name == "schedule_list":
         return json.dumps(store.schedule_list())
     if name == "browser_open":
-        # Read-only: pre-approved, never an approval card.
+        # Read-only: pre-approved, never an approval card. A sign-in
+        # page triggers the secure sign-in flow (keychain + card),
+        # which waits here and continues the same run.
         from .browser import browse
-        return json.dumps(browse(args["url"], action="open"))
+        from .signins import handle_signin
+        return json.dumps(handle_signin(
+            store, browse(args["url"], action="open")))
     if name == "browser_act":
         return json.dumps(_browser_act_approved(store, args))
     raise ValueError(f"unknown tool {name}")
@@ -155,6 +164,9 @@ def _browser_act_approved(store: Store, args: dict) -> dict:
                             action=payload["action"] or "click",
                             selector=payload["selector"],
                             value=payload["value"], confirm=True)
+            if result.get("signin"):
+                from .signins import handle_signin
+                result = handle_signin(store, result)
             store.approval_finish(aid, ok="error" not in result)
             result["approval_id"] = aid
             return result

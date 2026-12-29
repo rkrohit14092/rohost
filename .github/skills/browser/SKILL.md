@@ -26,6 +26,14 @@ description: Use the user's real browser (persistent logins) to read sites and, 
   the card shows what will happen.
 - If a tool result says Playwright is missing, relay its install
   commands to the user verbatim in a code block.
-- Login/CAPTCHA/OTP walls: hand the browser to the user
-  (`rohost browser-login <url>`), never ask for passwords or codes in chat.
+- Sign-in pages: just call `browser_open`. Rohost detects the
+  sign-in page and handles it securely itself — saved credential
+  from the OS keychain (Windows Credential Manager / macOS
+  Keychain) after an approval card naming site + username, or a
+  secure credential card in the UI that saves to the keychain.
+  The call waits, signs in, and returns the signed-in page so
+  you continue the original task. NEVER ask for a password in
+  chat and never tell the user to sign in themselves.
+- CAPTCHA/OTP walls after sign-in: hand the browser to the user
+  (Take over in the Browser panel), never ask for codes in chat.
 - Verify the outcome on the page (confirmation text) before claiming done.
