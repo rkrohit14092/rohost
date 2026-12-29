@@ -5,6 +5,12 @@ Playwright with a persistent profile inside the Rohost home
 with the home volume. The user logs in once, headed (`rohost browser-login`);
 after that the agent can read and act on sites as the user.
 
+The browser session stays open between actions so the UI can show a live
+view (current page screenshot, URL, action log) in its browser panel.
+The user can take over at any time: the same persistent profile reopens
+in a headed window on their machine, agent browser actions pause, and
+handing back resumes headless work where it left off.
+
 Safety: reading is free. Clicking/typing/submitting requires confirm=True,
 which the agent may only pass after the user approved that exact action
 (see .github/skills/browser/SKILL.md). Purchases, sending messages, and
@@ -12,13 +18,19 @@ deleting always need explicit approval.
 """
 from __future__ import annotations
 
+import datetime
+import queue
+import threading
 from pathlib import Path
 
+from .log import log, snippet
 from .store import home
 
 INSTALL_HINT = ("Browser module needs Playwright:\n"
                 "  pip install 'rohost[browser]'\n"
                 "  playwright install chromium")
+
+_MAX_ACTIONS = 50
 
 
 def profile_dir() -> Path:
@@ -39,6 +51,129 @@ def available() -> bool:
     return _playwright() is not None
 
 
+# --------------------------------------------------------------------------
+# Session state (read by the UI browser panel; never raises)
+# --------------------------------------------------------------------------
+
+_lock = threading.Lock()
+_state = {
+    "active": False,       # a browser context is open right now
+    "headed": False,       # open in a visible window (takeover/login)
+    "takeover": False,     # user is driving; agent actions pause
+    "url": "",
+    "title": "",
+    "error": "",
+    "actions": [],         # [{time, action, detail}], newest last
+}
+
+
+def _record(action: str, detail: str = "") -> None:
+    entry = {"time": datetime.datetime.now().strftime("%H:%M:%S"),
+             "action": action, "detail": snippet(detail, 120)}
+    with _lock:
+        _state["actions"] = (_state["actions"] + [entry])[-_MAX_ACTIONS:]
+    log("browser", f"{action} {entry['detail']}".rstrip())
+
+
+def state() -> dict:
+    """Snapshot for the UI panel. Safe when no browser is running."""
+    with _lock:
+        snap = dict(_state)
+        snap["actions"] = list(_state["actions"])
+    snap["installed"] = available()
+    snap["install_hint"] = None if snap["installed"] else INSTALL_HINT
+    return snap
+
+
+def _set(**kw) -> None:
+    with _lock:
+        _state.update(kw)
+
+
+# --------------------------------------------------------------------------
+# Worker thread: Playwright's sync API is thread-affine, so every browser
+# operation runs on one dedicated thread, queued in order.
+# --------------------------------------------------------------------------
+
+_jobs: queue.Queue = queue.Queue()
+_worker: threading.Thread | None = None
+_pw = None
+_ctx = None
+_page = None
+
+
+def _worker_loop() -> None:
+    while True:
+        fn, done, box = _jobs.get()
+        try:
+            box["result"] = fn()
+        except Exception as e:  # noqa: BLE001 — reported to the caller
+            box["error"] = e
+        finally:
+            done.set()
+
+
+def _submit(fn, timeout: float = 90):
+    global _worker
+    if _worker is None or not _worker.is_alive():
+        _worker = threading.Thread(target=_worker_loop, daemon=True,
+                                   name="rohost-browser")
+        _worker.start()
+    done, box = threading.Event(), {}
+    _jobs.put((fn, done, box))
+    if not done.wait(timeout):
+        raise TimeoutError("browser operation timed out")
+    if "error" in box:
+        raise box["error"]
+    return box.get("result")
+
+
+def _close_locked() -> None:
+    """Worker thread only."""
+    global _pw, _ctx, _page
+    for closer in (lambda: _ctx and _ctx.close(),
+                   lambda: _pw and _pw.stop()):
+        try:
+            closer()
+        except Exception:  # noqa: BLE001 — closing must not crash
+            pass
+    _pw = _ctx = _page = None
+    _set(active=False, headed=False)
+
+
+def _ensure(headed: bool):
+    """Worker thread only: open (or reopen in the other mode) the session."""
+    global _pw, _ctx, _page
+    if _ctx is not None and _state["headed"] == headed and _page is not None:
+        return _page
+    resume_url = _state["url"]
+    _close_locked()
+    sync_playwright = _playwright()
+    _pw = sync_playwright().start()
+    _ctx = _pw.chromium.launch_persistent_context(
+        str(profile_dir()), headless=not headed)
+    _page = _ctx.pages[0] if _ctx.pages else _ctx.new_page()
+    _set(active=True, headed=headed, error="")
+    if resume_url and resume_url != "about:blank":
+        try:
+            _page.goto(resume_url, wait_until="domcontentloaded",
+                       timeout=30000)
+        except Exception:  # noqa: BLE001 — page may be gone; session lives
+            pass
+    _refresh_page_info()
+    return _page
+
+
+def _refresh_page_info() -> None:
+    """Worker thread only: cache URL/title for state()."""
+    if _page is None:
+        return
+    try:
+        _set(url=_page.url, title=_page.title())
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _snapshot(page) -> dict:
     text = page.inner_text("body")[:8000]
     links = page.eval_on_selector_all(
@@ -48,6 +183,10 @@ def _snapshot(page) -> dict:
             "text": text, "links": links}
 
 
+# --------------------------------------------------------------------------
+# Public operations
+# --------------------------------------------------------------------------
+
 def browse(url: str, action: str = "open", selector: str = "",
            value: str = "", confirm: bool = False,
            headed: bool = False, screenshot: str = "") -> dict:
@@ -55,33 +194,101 @@ def browse(url: str, action: str = "open", selector: str = "",
 
     action: open | click | type | press-enter
     click/type require confirm=True (user approved this exact action).
+    The session stays open afterwards for the live UI panel.
     """
     if action in ("click", "type", "press-enter") and not confirm:
         return {"error": "approval required: ask the user, then retry "
                          "with confirm=true"}
-    sync_playwright = _playwright()
-    if sync_playwright is None:
+    if _state["takeover"] and not headed:
+        _record("paused", "agent action blocked during takeover")
+        return {"error": "paused: you have taken over the browser. "
+                         "Hand it back in the browser panel to resume."}
+    if not available():
         return {"error": INSTALL_HINT}
-    with sync_playwright() as pw:
-        ctx = pw.chromium.launch_persistent_context(
-            str(profile_dir()), headless=not headed)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+
+    def job():
+        page = _ensure(headed)
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        _record("open", url)
         if action == "click":
             page.click(selector, timeout=15000)
             page.wait_for_load_state("domcontentloaded")
+            _record("click", selector)
         elif action == "type":
             page.fill(selector, value, timeout=15000)
+            _record("type", selector)
         elif action == "press-enter":
             page.keyboard.press("Enter")
             page.wait_for_load_state("domcontentloaded")
+            _record("press-enter", page.url)
         if screenshot:
             page.screenshot(path=screenshot)
-        result = _snapshot(page)
-        ctx.close()
-        return result
+        _refresh_page_info()
+        return _snapshot(page)
+
+    try:
+        return _submit(job)
+    except Exception as e:  # noqa: BLE001
+        _set(error=str(e))
+        _record("error", str(e))
+        return {"error": f"browser action failed: {e}"}
+
+
+def screenshot_png() -> bytes | None:
+    """Current page as PNG bytes, or None if no browser is running."""
+    if not available() or not _state["active"]:
+        return None
+
+    def job():
+        if _page is None:
+            return None
+        _refresh_page_info()
+        return _page.screenshot()
+
+    try:
+        return _submit(job, timeout=15)
+    except Exception as e:  # noqa: BLE001 — panel just shows placeholder
+        log("browser", f"screenshot failed: {e}")
+        return None
+
+
+def set_takeover(on: bool) -> dict:
+    """Hand the browser to the user (headed) or take it back (headless)."""
+    if not available():
+        _set(error=INSTALL_HINT)
+        return state()
+    if on == _state["takeover"] and _state["active"]:
+        return state()
+
+    def job():
+        _ensure(headed=on)
+        _set(takeover=on)
+        _record("takeover" if on else "hand-back",
+                _state["url"] or "browser window")
+        return None
+
+    try:
+        _submit(job, timeout=60)
+    except Exception as e:  # noqa: BLE001
+        _set(error=str(e), takeover=False)
+        _record("error", f"takeover change failed: {e}")
+    return state()
+
+
+def shutdown() -> None:
+    """Close the session (tests / clean exit). Safe to call anytime."""
+    if _worker is not None and _worker.is_alive() and _state["active"]:
+        try:
+            _submit(_close_locked, timeout=15)
+        except Exception:  # noqa: BLE001
+            pass
+    _set(active=False, headed=False, takeover=False)
 
 
 def login(url: str) -> dict:
     """Headed window so the user can sign in once; profile persists."""
-    return browse(url, headed=True)
+    result = browse(url, headed=True)
+    if "error" not in result:
+        _set(takeover=True)
+        _record("takeover", "sign-in window opened for you")
+    return result

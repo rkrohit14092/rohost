@@ -26,7 +26,9 @@ PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Rohost — your personal agent</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>try{const t=localStorage.getItem('rohost-theme');
+<script>try{var p=localStorage.getItem('rohost-preset'),
+t=localStorage.getItem('rohost-theme');
+if(p)document.documentElement.dataset.preset=p;
 if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
 :root{
@@ -63,6 +65,54 @@ if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
   --shadow-lg:0 2px 6px rgba(0,0,0,.45),0 28px 56px -18px rgba(0,0,0,.7);
   --glow:0 0 0 4px rgba(255,255,255,.10),0 16px 42px -12px rgba(0,0,0,.7);
   --blob1:rgba(255,255,255,.035);--blob2:rgba(255,255,255,.025);--blob3:rgba(255,255,255,.02);
+}
+/* ---------- appearance presets (Settings → Appearance) ---------- */
+:root[data-preset=neutral-dark]{
+  --bg:#0b0b0f;--surface:rgba(23,23,27,.78);--surface-solid:#17171b;
+  --surface2:rgba(255,255,255,.06);--border:rgba(255,255,255,.09);
+  --text:#f5f5f7;--muted:#a1a1aa;--accent:#e4e4e7;--accent2:#a1a1aa;
+  --violet:#52525b;--accent-soft:rgba(255,255,255,.08);--on-accent:#111113;
+  --me:#f5f5f7;--me-text:#111113;--agent:rgba(28,28,33,.9);
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 14px 34px -12px rgba(0,0,0,.6);
+  --shadow-lg:0 2px 6px rgba(0,0,0,.45),0 28px 56px -18px rgba(0,0,0,.7);
+  --glow:0 0 0 4px rgba(255,255,255,.10),0 16px 42px -12px rgba(0,0,0,.7);
+  --blob1:rgba(255,255,255,.035);--blob2:rgba(255,255,255,.025);--blob3:rgba(255,255,255,.02);
+}
+:root[data-preset=midnight]{
+  --bg:#050914;--surface:rgba(13,20,38,.78);--surface-solid:#0d1426;
+  --surface2:rgba(148,178,255,.08);--border:rgba(148,178,255,.14);
+  --text:#eaf0ff;--muted:#93a4c7;--accent:#5b8cff;--accent2:#38bdf8;
+  --violet:#818cf8;--accent-soft:rgba(91,140,255,.14);--on-accent:#fff;
+  --me:linear-gradient(135deg,#3b6fe0,#38bdf8);--me-text:#fff;
+  --agent:rgba(16,25,47,.9);
+  --shadow:0 1px 2px rgba(0,0,10,.5),0 14px 34px -12px rgba(0,0,20,.65);
+  --shadow-lg:0 2px 6px rgba(0,0,10,.5),0 28px 56px -18px rgba(0,0,25,.75);
+  --glow:0 0 0 4px rgba(91,140,255,.22),0 16px 42px -12px rgba(59,111,224,.5);
+  --blob1:rgba(56,130,246,.16);--blob2:rgba(129,140,248,.13);--blob3:rgba(56,189,248,.10);
+}
+:root[data-preset=warm-light]{
+  --bg:#f6f3ee;--surface:rgba(255,253,250,.82);--surface-solid:#fffdfa;
+  --surface2:rgba(240,234,224,.75);--border:rgba(120,100,80,.16);
+  --text:#1f1b16;--muted:#7a7268;--accent:#e4571e;--accent2:#f59e0b;
+  --violet:#7c5cf0;--accent-soft:color-mix(in srgb,var(--accent) 10%,transparent);--on-accent:#fff;
+  --me:linear-gradient(135deg,#e4571e,#f08a1d);--me-text:#fff;
+  --agent:rgba(255,253,250,.88);
+  --shadow:0 1px 2px rgba(60,40,20,.05),0 12px 32px -12px rgba(60,40,20,.16);
+  --shadow-lg:0 2px 4px rgba(60,40,20,.06),0 24px 48px -16px rgba(60,40,20,.22);
+  --glow:0 0 0 4px color-mix(in srgb,var(--accent) 14%,transparent),0 16px 40px -12px color-mix(in srgb,var(--accent) 35%,transparent);
+  --blob1:rgba(245,158,11,.20);--blob2:rgba(124,92,240,.14);--blob3:color-mix(in srgb,var(--accent) 14%,transparent);
+}
+:root[data-preset=clean-light]{
+  --bg:#f4f6fa;--surface:rgba(255,255,255,.85);--surface-solid:#ffffff;
+  --surface2:rgba(15,23,42,.05);--border:rgba(15,23,42,.10);
+  --text:#0f172a;--muted:#64748b;--accent:#2563eb;--accent2:#06b6d4;
+  --violet:#6366f1;--accent-soft:rgba(37,99,235,.10);--on-accent:#fff;
+  --me:linear-gradient(135deg,#2563eb,#06b6d4);--me-text:#fff;
+  --agent:rgba(255,255,255,.92);
+  --shadow:0 1px 2px rgba(15,23,42,.05),0 12px 32px -12px rgba(15,23,42,.14);
+  --shadow-lg:0 2px 4px rgba(15,23,42,.06),0 24px 48px -16px rgba(15,23,42,.20);
+  --glow:0 0 0 4px rgba(37,99,235,.16),0 16px 40px -12px rgba(37,99,235,.35);
+  --blob1:rgba(37,99,235,.10);--blob2:rgba(6,182,212,.10);--blob3:rgba(99,102,241,.08);
 }
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -295,6 +345,67 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
   font-size:13px;background:var(--surface2);border:1px solid var(--border);
   padding:12px 14px;border-radius:13px;word-break:break-all;margin-top:12px}
 
+/* appearance preset picker */
+.preset-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+  gap:11px;margin-top:15px}
+.preset{border:1.5px solid var(--border);border-radius:16px;padding:13px;
+  background:var(--surface2);color:var(--text);text-align:left;
+  transition:all .22s var(--ease)}
+.preset:hover{transform:translateY(-2px);box-shadow:var(--shadow)}
+.preset[aria-pressed=true]{border-color:var(--accent);box-shadow:var(--glow)}
+.preset .swatches{display:flex;gap:5px;margin-bottom:10px}
+.preset .sw{width:22px;height:22px;border-radius:8px;border:1px solid var(--border)}
+.preset .name{font-weight:650;font-size:14px;letter-spacing:-.01em}
+.preset .desc{color:var(--muted);font-size:12.5px;margin-top:2px}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px}
+
+/* ---------- live browser panel ---------- */
+#browser-toggle{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--border);
+  background:var(--surface2);color:var(--text);border-radius:999px;
+  padding:8px 15px;font-size:13.5px;font-weight:650;margin-left:auto;
+  transition:all .22s var(--ease)}
+#browser-toggle:hover{transform:translateY(-1px);border-color:var(--accent)}
+#browser-toggle .dot{margin:0}
+#browser-panel{position:relative;z-index:2;width:0;flex:0 0 0;overflow:hidden;
+  display:flex;flex-direction:column;background:var(--surface);
+  backdrop-filter:blur(22px) saturate(1.5);
+  -webkit-backdrop-filter:blur(22px) saturate(1.5);
+  border-left:1px solid transparent;
+  transition:width .35s var(--ease),flex-basis .35s var(--ease)}
+#browser-panel.open{width:430px;flex-basis:430px;border-left-color:var(--border)}
+.bp-inner{width:430px;display:flex;flex-direction:column;height:100%;min-height:0}
+.bp-head{display:flex;align-items:center;gap:10px;padding:18px 20px 12px}
+.bp-head h3{font-size:16px;margin:0;letter-spacing:-.02em;font-weight:700}
+.bp-head .icon-btn{margin-left:auto;width:36px;height:36px;flex-basis:36px}
+.bp-page{padding:0 20px}
+.bp-title{font-weight:650;font-size:14px;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.bp-url{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.bp-shot{margin:14px 20px 0;border:1px solid var(--border);border-radius:16px;
+  overflow:hidden;background:var(--surface2);min-height:200px;display:grid;
+  place-items:center;box-shadow:var(--shadow)}
+.bp-shot img{width:100%;display:block}
+.bp-shot .placeholder{color:var(--muted);font-size:13.5px;text-align:center;
+  padding:44px 26px;line-height:1.65}
+.bp-actions{padding:16px 20px 0;display:flex;gap:9px;flex-wrap:wrap}
+.bp-note{padding:10px 20px 0;color:var(--muted);font-size:12.5px}
+.bp-log{flex:1;overflow-y:auto;padding:16px 20px 20px;min-height:80px}
+.bp-log .side-label{padding:0 0 8px}
+.bp-entry{display:flex;gap:10px;padding:8px 11px;border-radius:11px;
+  font-size:13px;align-items:baseline}
+.bp-entry:nth-child(odd){background:var(--surface2)}
+.bp-entry time{color:var(--muted);font-size:12px;flex:0 0 auto;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.bp-entry .what{font-weight:650;flex:0 0 auto}
+.bp-entry .detail{color:var(--muted);word-break:break-word;min-width:0}
+@media(max-width:1100px){
+  #browser-panel.open{position:fixed;right:0;top:0;height:100%;z-index:20;
+    width:min(430px,92vw);flex-basis:auto;box-shadow:var(--shadow-lg)}
+  .bp-inner{width:min(430px,92vw)}
+}
 @media(max-width:760px){
   aside{width:70px;flex-basis:70px;padding:18px 11px}
   .brand .txt,nav button .lbl,.side-foot,.side-label,.chat-list,.new-chat,#copilot-pill{display:none}
@@ -354,7 +465,10 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
       <button type="button" class="link-btn" id="copilot-pill-header-link"
         style="display:none" onclick="showView('settings')">Link</button>
     </span>
-    <button class="icon-btn" id="theme" style="margin-left:auto"
+    <button type="button" id="browser-toggle" aria-expanded="false"
+      title="Watch Rohost's browser live">
+      <span class="dot off" id="browser-dot"></span>Browser</button>
+    <button class="icon-btn" id="theme"
       title="Toggle light / dark theme" aria-label="Toggle theme">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
   </header>
@@ -406,6 +520,37 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
     <div id="list-notifications"></div></div></div></section>
   <section class="view" id="view-settings"><div class="panel"><div class="panel-inner">
     <h3>Settings</h3><p class="lede">Connect Rohost's brain — Copilot — once, on this machine.</p>
+    <div class="card"><div class="t">Appearance</div>
+      <div class="d">Pick a look. Your choice is remembered on this machine.</div>
+      <div class="preset-grid" id="preset-grid" role="group"
+        aria-label="Appearance preset">
+        <button type="button" class="preset" data-preset-option="auto"
+          aria-pressed="false">
+          <span class="swatches"><span class="sw" style="background:#f6f3ee"></span><span class="sw" style="background:#0b0b0f"></span><span class="sw" style="background:#e4571e"></span></span>
+          <span class="name">Auto</span>
+          <span class="desc" style="display:block">Follow your system light / dark</span></button>
+        <button type="button" class="preset" data-preset-option="neutral-dark"
+          aria-pressed="false">
+          <span class="swatches"><span class="sw" style="background:#0b0b0f"></span><span class="sw" style="background:#17171b"></span><span class="sw" style="background:#e4e4e7"></span></span>
+          <span class="name">Neutral Dark</span>
+          <span class="desc" style="display:block">True dark, no colour cast</span></button>
+        <button type="button" class="preset" data-preset-option="midnight"
+          aria-pressed="false">
+          <span class="swatches"><span class="sw" style="background:#050914"></span><span class="sw" style="background:#0d1426"></span><span class="sw" style="background:#5b8cff"></span></span>
+          <span class="name">Midnight</span>
+          <span class="desc" style="display:block">Deep blue-black with blue accents</span></button>
+        <button type="button" class="preset" data-preset-option="warm-light"
+          aria-pressed="false">
+          <span class="swatches"><span class="sw" style="background:#f6f3ee"></span><span class="sw" style="background:#fffdfa"></span><span class="sw" style="background:#e4571e"></span></span>
+          <span class="name">Warm Light</span>
+          <span class="desc" style="display:block">Soft cream with orange accents</span></button>
+        <button type="button" class="preset" data-preset-option="clean-light"
+          aria-pressed="false">
+          <span class="swatches"><span class="sw" style="background:#f4f6fa"></span><span class="sw" style="background:#ffffff"></span><span class="sw" style="background:#2563eb"></span></span>
+          <span class="name">Clean Light</span>
+          <span class="desc" style="display:block">Crisp white with blue accents</span></button>
+      </div>
+    </div>
     <div class="card"><div class="t">Copilot</div>
       <div class="d" id="copilot-status">Checking…</div>
       <div id="copilot-install" style="display:none">
@@ -440,6 +585,40 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
         · github.com/rkrohit14092</p>
     </div></div></div></section>
 </main>
+
+<aside id="browser-panel" aria-label="Live browser">
+  <div class="bp-inner">
+    <div class="bp-head">
+      <span class="dot off" id="bp-dot"></span>
+      <h3>Browser</h3>
+      <button type="button" class="icon-btn" id="browser-close"
+        title="Close browser panel" aria-label="Close browser panel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="bp-page">
+      <div class="bp-title" id="bp-title">No page open yet</div>
+      <div class="bp-url" id="bp-url">Rohost's browser will appear here when it acts on the web.</div>
+    </div>
+    <div class="bp-shot" id="bp-shot">
+      <div class="placeholder" id="bp-placeholder">Nothing to show yet.<br>
+        When Rohost opens a page, you will see it here live.</div>
+      <img id="bp-img" alt="Current browser page" style="display:none">
+    </div>
+    <div class="bp-actions">
+      <button type="button" class="btn approve" id="bp-takeover">Take over</button>
+      <button type="button" class="btn deny" id="bp-handback"
+        style="color:var(--text);display:none">Hand back to Rohost</button>
+    </div>
+    <div class="bp-note" id="bp-note">Take over opens the same browser in a
+      window on this machine so you can act yourself. Rohost pauses until
+      you hand it back.</div>
+    <div class="bp-log">
+      <div class="side-label">Recent browser actions</div>
+      <div id="bp-entries"><div class="bp-entry">
+        <span class="detail">No browser actions yet.</span></div></div>
+    </div>
+  </div>
+</aside>
 
 <script>
 /* Navigation first, defined before anything else can fail. */
@@ -614,13 +793,33 @@ async function refresh(){
     thread.appendChild(approvalCard(a,true));scroll();
   });
 }
-/* theme toggle, persisted */
+/* appearance presets + theme toggle, persisted */
+const PRESET_THEME={'neutral-dark':'dark','midnight':'dark',
+  'warm-light':'light','clean-light':'light'};
+function currentPreset(){
+  return document.documentElement.dataset.preset||'auto'}
+function applyPreset(name){
+  const root=document.documentElement;
+  if(name==='auto'||!PRESET_THEME[name]){
+    name='auto';delete root.dataset.preset;delete root.dataset.theme;
+    try{localStorage.setItem('rohost-preset','auto');
+      localStorage.removeItem('rohost-theme')}catch(e){}
+  }else{
+    root.dataset.preset=name;root.dataset.theme=PRESET_THEME[name];
+    try{localStorage.setItem('rohost-preset',name);
+      localStorage.setItem('rohost-theme',PRESET_THEME[name])}catch(e){}
+  }
+  document.querySelectorAll('[data-preset-option]').forEach(b=>
+    b.setAttribute('aria-pressed',
+      b.dataset.presetOption===name?'true':'false'));
+}
+document.querySelectorAll('[data-preset-option]').forEach(b=>
+  b.onclick=()=>applyPreset(b.dataset.presetOption));
+try{applyPreset(currentPreset())}catch(e){console.error(e)}
 $('theme').onclick=()=>{
   const cur=document.documentElement.dataset.theme||
     (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
-  const next=cur==='dark'?'light':'dark';
-  document.documentElement.dataset.theme=next;
-  try{localStorage.setItem('rohost-theme',next)}catch(e){}
+  applyPreset(cur==='dark'?'warm-light':'neutral-dark');
 };
 /* new chat: clear thread back to welcome */
 $('new-chat').onclick=()=>{
@@ -732,6 +931,85 @@ $('home-save').onclick=async()=>{
   $('home-save').disabled=false;
 };
 try{loadSettings()}catch(e){console.error(e)}
+/* live browser panel */
+let browserOpen=false,browserTimer=null,shotUrl=null;
+function renderBrowser(s){
+  const live=s.active||s.takeover;
+  $('browser-dot').className='dot '+(live?'':'off');
+  $('bp-dot').className='dot '+(live?'':'off');
+  $('bp-title').textContent=s.takeover?'You have taken over':
+    (s.title||(s.active?'Browser open':'No page open yet'));
+  $('bp-url').textContent=s.url||
+    "Rohost's browser will appear here when it acts on the web.";
+  $('bp-takeover').style.display=s.takeover?'none':'';
+  $('bp-handback').style.display=s.takeover?'':'none';
+  $('bp-takeover').disabled=!s.installed;
+  if(!s.installed){
+    $('bp-placeholder').style.display='block';
+    $('bp-img').style.display='none';
+    $('bp-placeholder').innerHTML='Browser actions need Playwright.<br>'+
+      'Install it on this machine, then restart Rohost:'+
+      '<pre style="text-align:left;margin-top:12px">'+
+      esc(s.install_hint||"pip install 'rohost[browser]'")+'</pre>';
+    $('bp-note').textContent='Once installed, Rohost can open pages here '+
+      'and you can watch or take over.';
+  }else if(s.error){
+    $('bp-note').textContent=s.error;
+  }else{
+    $('bp-note').textContent=s.takeover
+      ? 'You are driving. Rohost browser actions are paused until you hand back.'
+      : 'Take over opens the same browser in a window on this machine so '+
+        'you can act yourself. Rohost pauses until you hand it back.';
+  }
+  const rows=(s.actions||[]).slice().reverse();
+  $('bp-entries').innerHTML=rows.length?rows.map(a=>
+    '<div class="bp-entry"><time>'+esc(a.time)+'</time>'+
+    '<span class="what">'+esc(a.action)+'</span>'+
+    '<span class="detail">'+esc(a.detail)+'</span></div>').join('')
+    :'<div class="bp-entry"><span class="detail">'+
+     'No browser actions yet.</span></div>';
+}
+async function browserState(){
+  try{renderBrowser(await(await fetch('/api/browser/state')).json())}
+  catch(e){}
+}
+async function browserShot(){
+  if(!browserOpen)return;
+  try{
+    const r=await fetch('/api/browser/screenshot');
+    if(r.status===204||!r.ok)return;
+    const blob=await r.blob();
+    if(shotUrl)URL.revokeObjectURL(shotUrl);
+    shotUrl=URL.createObjectURL(blob);
+    $('bp-img').src=shotUrl;$('bp-img').style.display='block';
+    $('bp-placeholder').style.display='none';
+  }catch(e){}
+}
+function setBrowserPanel(open){
+  browserOpen=open;
+  $('browser-panel').classList.toggle('open',open);
+  $('browser-toggle').setAttribute('aria-expanded',open?'true':'false');
+  if(browserTimer){clearInterval(browserTimer);browserTimer=null}
+  if(open){browserState();browserShot();
+    browserTimer=setInterval(()=>{browserState();browserShot()},2000)}
+}
+$('browser-toggle').onclick=()=>setBrowserPanel(!browserOpen);
+$('browser-close').onclick=()=>setBrowserPanel(false);
+async function setTakeover(on){
+  $('bp-takeover').disabled=true;$('bp-handback').disabled=true;
+  $('bp-note').textContent=on?'Opening the browser window for you…'
+    :'Handing the browser back to Rohost…';
+  try{renderBrowser(await(await fetch('/api/browser/takeover',
+    {method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({on})})).json())}
+  catch(e){$('bp-note').textContent='Could not change takeover: '+e}
+  $('bp-takeover').disabled=false;$('bp-handback').disabled=false;
+  browserState();browserShot();
+}
+$('bp-takeover').onclick=()=>setTakeover(true);
+$('bp-handback').onclick=()=>setTakeover(false);
+try{browserState()}catch(e){console.error(e)}
+setInterval(()=>{if(!browserOpen)browserState()},5000);
 try{refresh();refreshFiles()}catch(e){console.error(e)}
 setInterval(()=>{refresh();refreshFiles()},15000);q.focus();
 </script></body></html>"""
@@ -983,8 +1261,8 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
         def log_error(self, format, *args):  # noqa: A002
             log("http", "error: " + (format % args))
 
-        def _send(self, body: bytes, ctype: str):
-            self.send_response(200)
+        def _send(self, body: bytes, ctype: str, status: int = 200):
+            self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -1017,6 +1295,17 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             elif self.path == "/api/state":
                 self._send(json.dumps(state_payload(store)).encode(),
                            "application/json")
+            elif self.path == "/api/browser/state":
+                from .browser import state as browser_state
+                self._send(json.dumps(browser_state()).encode(),
+                           "application/json")
+            elif self.path == "/api/browser/screenshot":
+                from .browser import screenshot_png
+                png = screenshot_png()
+                if png:
+                    self._send(png, "image/png")
+                else:
+                    self._send(b"", "image/png", status=204)
             else:
                 self._send(PAGE.encode(), "text/html; charset=utf-8")
 
@@ -1063,6 +1352,13 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 dest.write_bytes(blob)
                 log("upload", f"{name} saved ({len(blob)} bytes)")
                 self._send(json.dumps({"saved": str(dest)}).encode(),
+                           "application/json")
+            elif self.path == "/api/browser/takeover":
+                from .browser import set_takeover
+                on = bool(data.get("on"))
+                log("browser", "takeover requested" if on
+                    else "hand-back requested")
+                self._send(json.dumps(set_takeover(on)).encode(),
                            "application/json")
             elif self.path == "/api/remember":
                 store.remember(data.get("text", ""))

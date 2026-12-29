@@ -62,5 +62,20 @@ class WebUiTest(unittest.TestCase):
         self.assertEqual(s["state"], "linked")
         self.assertNotIn("secret", json.dumps(s))
 
+    def test_appearance_presets_and_browser_panel(self):
+        for marker in ("Appearance", 'data-preset-option="auto"',
+                       'data-preset-option="neutral-dark"',
+                       'data-preset-option="midnight"',
+                       'data-preset-option="warm-light"',
+                       'data-preset-option="clean-light"',
+                       "rohost-preset", "applyPreset",
+                       'id="browser-panel"', 'id="browser-toggle"',
+                       'id="browser-dot"', "Take over",
+                       "Hand back to Rohost", "/api/browser/state",
+                       "/api/browser/screenshot", "/api/browser/takeover"):
+            self.assertIn(marker, PAGE)
+        self.assertNotIn("GitHub " + "Copilot", PAGE)
+        self.assertNotIn("M" + "use", PAGE)
+
 if __name__ == "__main__":
     unittest.main()
