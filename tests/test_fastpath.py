@@ -42,8 +42,13 @@ class PromptCapTest(unittest.TestCase):
         memories = [{"text": "fact " + "x" * 500} for _ in range(50)]
         goals = [{"title": "Goal " + "y" * 200, "detail": "d" * 500}
                  for _ in range(20)]
-        prompt = copilot.build_prompt("plan my project in detail",
-                                      memories, goals)
+        # isolate from persona files other tests may have seeded into
+        # the shared home; persona size is capped/tested separately
+        from unittest import mock
+        with mock.patch.dict(os.environ,
+                             {"ROHOST_HOME": tempfile.mkdtemp()}):
+            prompt = copilot.build_prompt("plan my project in detail",
+                                          memories, goals)
         self.assertLess(len(prompt), 6000)
         self.assertLessEqual(prompt.count("- fact"), copilot.MAX_MEMORIES)
 

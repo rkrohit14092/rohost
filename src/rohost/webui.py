@@ -377,6 +377,119 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
     width:min(430px,92vw);flex-basis:auto;box-shadow:var(--shadow-lg)}
   .bp-inner{width:min(430px,92vw)}
 }
+/* ---------- polish pass: sleek reference feel ---------- */
+:root{--shadow:0 10px 30px -18px rgba(0,0,0,.55);
+  --shadow-lg:0 24px 54px -22px rgba(0,0,0,.8);
+  --border-strong:rgba(127,127,127,.32)}
+body{font-size:15px;line-height:1.62}
+aside{padding:22px 14px 16px}
+html[data-sidebar=collapsed] #sidebar{width:66px;flex-basis:66px;padding:22px 9px 16px}
+nav button{border-radius:16px;padding:10px 12px;font-size:14.5px}
+nav button.active{box-shadow:inset 0 0 0 1px var(--border)}
+.new-chat{padding:12px;box-shadow:var(--shadow)}
+header{padding:16px 22px 10px}
+header h2{padding:8px 17px;box-shadow:inset 0 0 0 1px var(--border)}
+#chat{padding:34px 24px 14px}
+.thread{gap:6px}
+.row{margin:3px 0}
+.msg{padding:14px 19px;border-radius:26px;line-height:1.66;
+  box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.row.agent .msg{border-bottom-left-radius:10px}
+.row.me .msg{border-bottom-right-radius:10px}
+.msg-actions{min-height:28px;align-items:center}
+.copy-btn{padding:5px 10px;border:1px solid transparent}
+.copy-btn:hover{border-color:var(--border)}
+/* tappable reply options: sleek dotted-outline buttons */
+.option-row{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0 2px;
+  animation:rise .35s var(--ease)}
+.option-btn{border:1.5px dotted var(--border-strong);background:transparent;
+  color:var(--text);padding:10px 19px;border-radius:999px;font-size:14px;
+  font-weight:560;line-height:1.35;text-align:left;max-width:100%;
+  transition:all .18s var(--ease)}
+.option-btn:hover:not(:disabled){background:var(--surface2);
+  border-style:solid;transform:translateY(-1px)}
+.option-btn:active:not(:disabled){transform:scale(.98)}
+.option-btn:disabled{opacity:.45;cursor:default}
+.option-btn.chosen{opacity:1;background:var(--accent);color:var(--on-accent);
+  border:1.5px solid var(--accent);font-weight:650}
+.welcome{padding:72px 10px 24px}
+.welcome h3{font-size:32px;font-weight:730}
+.chips{gap:9px;padding:26px 0 8px}
+.chip{border:1.5px dotted var(--border-strong);background:transparent;
+  padding:10px 18px;font-size:13.5px;color:var(--text)}
+.chip:hover{border-style:solid;background:var(--surface2)}
+.thinking{border-radius:18px;border:1px solid var(--border)}
+.activity-chip{border:1px solid var(--border);padding:6px 14px 6px 11px}
+.composer-wrap{padding:12px 24px 22px}
+.composer{border-radius:34px;padding:8px;box-shadow:var(--shadow)}
+.composer textarea{padding:13px 10px;font-size:15.5px;line-height:1.5}
+.hint{margin-top:11px;font-size:12px;opacity:.85}
+.panel{padding:36px 28px 44px}
+.panel h3{font-size:28px}
+.panel .lede{margin-bottom:26px}
+.card{border-radius:26px;padding:22px 24px;margin-bottom:14px;
+  box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.card:hover{border-color:var(--border-strong)}
+.empty{padding:58px 28px;border-radius:26px;border-style:dotted;
+  border-width:1.5px;line-height:1.7}
+.approval{border-radius:26px;padding:20px 22px;
+  border-color:var(--border-strong)}
+.btn{padding:11px 22px}
+.btn.deny{border:1px solid var(--border)}
+.field input,.field select{padding:12px 17px;border-radius:999px;
+  border:1px solid var(--border);background:var(--surface2);
+  color:var(--text);font:inherit;font-size:14px;outline:0;
+  transition:border-color .2s,box-shadow .2s}
+.field select{flex:1;min-width:220px;appearance:none;-webkit-appearance:none;
+  padding-right:42px;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239b9b9b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 16px center;
+  background-size:16px}
+.field select option{background:var(--surface-solid);color:var(--text)}
+.field input:focus,.field select:focus{border-color:var(--border-strong);
+  box-shadow:0 0 0 3px var(--accent-soft)}
+.preset{border-radius:20px;padding:15px}
+.preset[aria-pressed=true]{border-color:var(--border-strong)}
+.skill-row{display:flex;gap:16px;padding:11px 2px;align-items:baseline;
+  border-top:1px solid var(--border)}
+.skill-row:first-child{border-top:0}
+.skill-name{flex:0 0 150px;font-weight:650;font-size:14px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.skill-desc{color:var(--muted);font-size:13.5px;min-width:0}
+.skill-path{display:block;font-size:12px;opacity:.8;margin-top:2px;
+  word-break:break-all;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media(max-width:560px){.skill-row{flex-direction:column;gap:2px}
+  .skill-name{flex:none}}
+/* custom tooltips (JS moves title -> data-tip on chrome controls) */
+[data-tip]{position:relative}
+[data-tip]::after{content:attr(data-tip);position:absolute;z-index:60;
+  left:50%;top:calc(100% + 9px);transform:translate(-50%,3px);
+  padding:6px 12px;border-radius:999px;background:var(--surface2);
+  color:var(--text);border:1px solid var(--border);font-size:12px;
+  font-weight:560;line-height:1.3;white-space:nowrap;pointer-events:none;
+  opacity:0;transition:opacity .16s,transform .16s var(--ease);
+  box-shadow:var(--shadow)}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{
+  opacity:1;transform:translate(-50%,0)}
+html[data-sidebar=collapsed] #sidebar [data-tip]::after{
+  left:calc(100% + 12px);top:50%;transform:translate(3px,-50%)}
+html[data-sidebar=collapsed] #sidebar [data-tip]:hover::after,
+html[data-sidebar=collapsed] #sidebar [data-tip]:focus-visible::after{
+  transform:translate(0,-50%)}
+#browser-panel [data-tip]::after{left:auto;right:0;transform:translate(0,3px)}
+#browser-panel [data-tip]:hover::after{transform:none}
+button:focus-visible,input:focus-visible,textarea:focus-visible,
+a:focus-visible,select:focus-visible{
+  outline:2px solid var(--border-strong);outline-offset:2px;
+  box-shadow:0 0 0 4px var(--accent-soft)}
+*{scrollbar-color:rgba(127,127,127,.35) transparent}
+::-webkit-scrollbar{width:7px;height:7px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(127,127,127,.28);
+  border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:rgba(127,127,127,.5);
+  background-clip:padding-box}
 @media(max-width:760px){
   aside{width:64px;flex-basis:64px;padding:18px 9px}
   html[data-sidebar=collapsed] #sidebar{width:64px;flex-basis:64px;padding:18px 9px}
@@ -577,6 +690,18 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
         Restart the app afterwards to fully switch; existing data is not
         moved automatically.</p>
     </div>
+    <div class="card"><div class="t">Soul &amp; skills</div>
+      <div class="d">Rohost's personality and playbooks. Edit the persona
+        files to make Rohost yours — they are read on every work run and
+        never overwritten.</div>
+      <div class="side-label" style="padding-left:0">Persona files</div>
+      <div id="persona-list"><div class="d">Loading…</div></div>
+      <div class="side-label" style="padding-left:0">Built-in skills</div>
+      <div id="skills-list"><div class="d">Loading…</div></div>
+      <p class="meta">Skills are playbooks Copilot loads on demand.
+        Also in your terminal: <span class="path"
+        style="display:inline-block;margin:0;padding:2px 10px">rohost skills</span></p>
+    </div>
     <div class="card"><div class="t">About Rohost</div>
       <div class="d">Open-source personal agent. Brain: Copilot.
         Body, memory and files: this machine.</div>
@@ -668,6 +793,7 @@ function syncSidebarToggle(){
   const btn=$('sidebar-toggle');if(!btn)return;
   btn.setAttribute('aria-expanded',String(!collapsed));
   btn.title=(collapsed?'Expand':'Collapse')+' sidebar (Ctrl+B)';
+  btn.dataset.tip=btn.title;
   btn.setAttribute('aria-label',(collapsed?'Expand':'Collapse')+' sidebar');
 }
 function toggleSidebar(){
@@ -819,9 +945,47 @@ function makeCopyBtn(getText,label){
   };
   return b;
 }
+/* tappable options: a reply ending in a clear bounded choice carries
+   one final line  [[options: First choice | Second choice]]
+   (the convention taught in the prompt). Render sleek dotted-outline
+   buttons under the bubble; tapping one sends that exact text. */
+function parseOptions(raw){
+  const m=String(raw).match(/\[\[options:\s*([^\]]+)\]\]\s*$/);
+  if(!m)return{text:String(raw),options:[]};
+  const options=m[1].split('|').map(s=>s.trim()).filter(Boolean)
+    .slice(0,4);
+  return{text:String(raw).slice(0,m.index).replace(/\s+$/,''),
+    options:options.length>1?options:[]};
+}
+let submitting=false;
+function appendOptions(col,options){
+  if(!options||!options.length||!col)return;
+  col.querySelector('.option-row')?.remove();
+  const rowEl=document.createElement('div');
+  rowEl.className='option-row';
+  rowEl.setAttribute('role','group');
+  rowEl.setAttribute('aria-label','Reply options');
+  options.forEach(text=>{
+    const b=document.createElement('button');
+    b.type='button';b.className='option-btn';b.textContent=text;
+    b.onclick=()=>{
+      if(submitting)return;
+      rowEl.querySelectorAll('button').forEach(x=>{
+        x.disabled=true;x.classList.toggle('chosen',x===b)});
+      q.value=text;submit();
+    };
+    rowEl.appendChild(b);
+  });
+  const actions=col.querySelector('.msg-actions');
+  if(actions)col.insertBefore(rowEl,actions);
+  else col.appendChild(rowEl);
+}
 /* render ``` fenced blocks as code with their own copy button;
    everything else stays plain text (textContent only, no HTML) */
 function renderRich(el,raw){
+  const parsed=parseOptions(raw);
+  raw=parsed.text;
+  el.dataset.options=JSON.stringify(parsed.options);
   el.dataset.copyText=raw;
   const parts=String(raw).split(/```[^\\n`]*\\n?/);
   if(parts.length<3){el.textContent=raw;return}
@@ -851,6 +1015,10 @@ function addMsg(text,who,opts){
   if(!opts||opts.copy!==false){
     row.querySelector('.msg-actions').appendChild(
       makeCopyBtn(()=>msg.dataset.copyText??msg.textContent));
+  }
+  if(who==='agent'){
+    try{appendOptions(row.querySelector('.msg-col'),
+      JSON.parse(msg.dataset.options||'[]'))}catch(e){}
   }
   thread.appendChild(row);scroll();return msg;
 }
@@ -988,6 +1156,8 @@ function addStreamingMsg(){
         actions.appendChild(makeCopyBtn(
           ()=>body.dataset.copyText??body.textContent));
       }
+      try{appendOptions(row.querySelector('.stream-wrap'),
+        JSON.parse(body.dataset.options||'[]'))}catch(e){}
       label.textContent='Thinking / activity';
       box.querySelector('.typing')?.remove();
       box.open=false;finishChips(chips);scroll();
@@ -996,7 +1166,8 @@ function addStreamingMsg(){
   };
 }
 async function submit(){
-  const text=q.value.trim();if(!text)return;
+  const text=q.value.trim();if(!text||submitting)return;
+  submitting=true;
   q.value='';q.style.height='auto';$('send').disabled=true;
   addMsg(text,'me');
   const stream=addStreamingMsg();
@@ -1063,6 +1234,7 @@ async function submit(){
           'Your message was saved — reload to see the conversation.');
     }
   }
+  submitting=false;
   $('send').disabled=false;q.focus();scroll();refresh();loadChats();
 }
 $('composer').onsubmit=e=>{e.preventDefault();submit()};
@@ -1285,6 +1457,16 @@ async function loadSettings(){
     else{$('model-select').value='auto';
       $('model-custom').value=s.model||'';}
     if(s.effort)$('effort-select').value=s.effort;
+    const pl=$('persona-list'),sl=$('skills-list');
+    if(pl)pl.innerHTML=(s.persona||[]).map(p=>
+      '<div class="skill-row"><span class="skill-name">'+esc(p.file)+
+      '</span><span class="skill-desc">'+esc(p.description)+
+      '<span class="skill-path">'+esc(p.path)+'</span></span></div>'
+      ).join('')||'<div class="d">No persona files yet.</div>';
+    if(sl)sl.innerHTML=(s.skills||[]).map(k=>
+      '<div class="skill-row"><span class="skill-name">'+esc(k.name)+
+      '</span><span class="skill-desc">'+esc(k.description)+
+      '</span></div>').join('')||'<div class="d">No skills found.</div>';
   }catch(e){$('home-current').textContent='Could not load settings: '+e}
 }
 $('model-save').onclick=async()=>{
@@ -1401,6 +1583,12 @@ $('bp-takeover').onclick=()=>setTakeover(true);
 $('bp-handback').onclick=()=>setTakeover(false);
 try{browserState()}catch(e){console.error(e)}
 setInterval(()=>{if(!browserOpen)browserState()},2000);
+/* sleek tooltips: native title -> custom pill tooltip on chrome */
+try{document.querySelectorAll(
+  '#sidebar [title],header [title],.composer [title],'+
+  '#browser-panel [title]').forEach(el=>{
+    el.dataset.tip=el.title;el.removeAttribute('title')});
+}catch(e){console.error(e)}
 try{refresh();refreshFiles();loadChats(true)}catch(e){console.error(e)}
 setInterval(()=>{refresh()},4000);
 setInterval(()=>{refreshFiles()},15000);q.focus();
@@ -1563,8 +1751,13 @@ def start_copilot_login() -> dict:
 
 def settings_payload() -> dict:
     from .config import get
+    from .layout import init_layout
+    from .skills import builtin_skills, persona_files
     from .store import home
+    init_layout()  # seed persona files so the paths below exist
     return {"home": str(home()),
+            "skills": builtin_skills(),
+            "persona": persona_files(),
             "daily_run_cap": get("daily_run_cap", "50"),
             "quiet_hours": get("quiet_hours", "22-7"),
             "role": get("role", ""),

@@ -49,8 +49,8 @@ rohost doctor
 
 # 3. Teach it who you are, then put it to work
 rohost remember "I prefer short status updates"
-rohost goal add "Switch jobs" --detail "above 25 LPA, Delhi NCR or remote"
-rohost ask "Research 5 remote backend roles matching my goals and summarise"
+rohost goal add "Ship the release" --detail "first version by end of month"
+rohost ask "Research 5 options matching my goals and summarise"
 rohost schedule add morning-check "daily 09:00" "Check my goals and tell me today's top 3 actions"
 rohost daemon   # runs scheduled jobs through Copilot while you're away
 ```
@@ -78,8 +78,41 @@ scheduler as tools:
 | Goals | Durable goals injected into every run |
 | Scheduler | `daily HH:MM`, `every 30m/6h`, `once ...`; `rohost tick` / `rohost daemon` |
 | MCP server | `rohost mcp` — memory/goal/schedule tools for Copilot in VS Code & CLI |
-| Skills | `.github/skills/` — memory and scheduling playbooks Copilot loads on demand |
+| Skills | `.github/skills/` — 8 playbooks Copilot loads on demand (below) |
 | Approvals | Never `--allow-all` by default; ask-first rules in the agent prompt |
+
+## Soul, identity, memory, skills
+
+Rohost's personality is not hard-coded — it lives in plain files in
+your Rohost home (`~/.rohost` by default), seeded on `rohost init` /
+`rohost setup` and **never overwritten once you edit them**:
+
+| File | What it holds |
+|---|---|
+| `SOUL.md` | Personality: warm, opinionated, resourceful, concise, acts instead of just advising. Edit the tone and rules to make Rohost yours. |
+| `IDENTITY.md` | Name, character (the house mascot), vibe. Rename your agent here. |
+| `AGENTS.md` | Operating conventions and lessons learned while working for you. |
+| `USER.md` | Who you are and what you care about. |
+| `MEMORY.md` + `memory/` | Curated long-term memory, daily notes, people/groups pages. |
+
+`SOUL.md`, `IDENTITY.md` and `AGENTS.md` are injected (capped, so
+replies stay fast) into every work run — whatever you write there
+shapes the next run. See them any time in **Settings → Soul & skills**
+or with `rohost skills`.
+
+Built-in skills are playbooks in `.github/skills/` that Copilot loads
+on demand:
+
+| Skill | For |
+|---|---|
+| `memory` | Remember/recall durable facts across sessions |
+| `scheduling` | Recurring or one-time work that runs while you're away |
+| `browser` | Read sites in your real browser; act only with approval |
+| `email-management` | Triage, draft and (with approval) send email |
+| `meeting-follow-up` | Notes → decisions, action items, recap |
+| `documents` | Documents, reports, decks, spreadsheets tied to sources |
+| `calendar` | Find times, book meetings, send invites |
+| `research` | Investigate with sources; report evidence + uncertainty |
 
 See [docs/PARITY.md](docs/PARITY.md) for the honest capability matrix —
 what works today, what's next, and what Copilot fundamentally can't do alone

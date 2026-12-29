@@ -142,6 +142,7 @@ def main(argv=None) -> int:
     vt = sub.add_parser("vault", help="OS-keychain credential store")
     vt.add_argument("action", choices=["set", "delete", "check"])
     vt.add_argument("name", nargs="?")
+    sub.add_parser("skills", help="built-in skills + persona files")
     sub.add_parser("proactive", help="enable background check-ins 9/14/19h")
     sub.add_parser("notify", help="recent notifications")
     sub.add_parser("install-service",
@@ -259,9 +260,7 @@ def main(argv=None) -> int:
                 print(f"#{a['id']} {a['action']} {a['payload']}")
         return 0
     if args.cmd == "setup":
-        from .layout import init_layout
         from .proactive import enable
-        from .store import home
         init_layout(home())
         enable(store)
         if getattr(args, "role", None):
@@ -307,7 +306,6 @@ def main(argv=None) -> int:
         return code
     if args.cmd == "project":
         from .projects import start_project
-        from .store import home
         info = start_project(store, home(), " ".join(args.task))
         print(f"Project started: {info['slug']}")
         print(f"Plan: {info['plan']}")
@@ -316,7 +314,6 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "config":
         from .config import CONFIG_PATH, load, set_value
-        from .store import home
         if args.key and args.value:
             set_value(args.key, args.value)
             print(f"{args.key} = {args.value}  (saved to {CONFIG_PATH})")
@@ -343,6 +340,17 @@ def main(argv=None) -> int:
             print("deleted" if vault_delete(args.name) else "not found")
             return 0
         print("present" if vault_get(args.name) else "absent")
+        return 0
+    if args.cmd == "skills":
+        from .skills import builtin_skills, persona_files
+        init_layout()
+        print("Built-in skills (playbooks Copilot loads on demand):")
+        for s in builtin_skills():
+            print(f"  {s['name']:<18} {s['description']}")
+        print("\nPersona & memory files (edit them — Rohost reads them "
+              "on every work run and never overwrites your edits):")
+        for p in persona_files():
+            print(f"  {p['path']}\n{'':<4}{p['description']}")
         return 0
     if args.cmd == "proactive":
         from .proactive import enable
