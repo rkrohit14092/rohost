@@ -26,7 +26,7 @@ PRESETS = {
 def load_config() -> dict:
     if CONFIG.exists():
         try:
-            return json.loads(CONFIG.read_text())
+            return json.loads(CONFIG.read_text(encoding="utf-8", errors="replace"))
         except json.JSONDecodeError:
             return {}
     return {}
@@ -47,5 +47,5 @@ def connect(preset: str) -> bool:
     config = load_config()
     config.setdefault("mcpServers", {})[preset] = PRESETS[preset]
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG.write_text(json.dumps(config, indent=2))
+    CONFIG.write_text(json.dumps(config, indent=2), encoding="utf-8")
     return True

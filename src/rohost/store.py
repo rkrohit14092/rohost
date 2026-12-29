@@ -271,9 +271,9 @@ class Store:
         if text:
             daily_note(text, base)
             mem = base / "MEMORY.md"
-            content = mem.read_text()
+            content = mem.read_text(encoding="utf-8", errors="replace")
             if text not in content:
-                mem.write_text(content.rstrip() + f"\n- {text}\n")
+                mem.write_text(content.rstrip() + f"\n- {text}\n", encoding="utf-8")
 
     # -- goals ----------------------------------------------------------
     def goal_add(self, title: str, detail: str = "") -> int:

@@ -21,7 +21,7 @@ CONFIG_PATH = Path.home() / ".config" / "rohost" / "config.toml"
 def load() -> dict:
     settings = {}
     if CONFIG_PATH.exists():
-        for line in CONFIG_PATH.read_text().splitlines():
+        for line in CONFIG_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
@@ -40,4 +40,4 @@ def set_value(key: str, value: str) -> None:
     settings[key] = value
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text("\n".join(
-        f'{k} = "{v}"' for k, v in sorted(settings.items())) + "\n")
+        f'{k} = "{v}"' for k, v in sorted(settings.items())) + "\n", encoding="utf-8")

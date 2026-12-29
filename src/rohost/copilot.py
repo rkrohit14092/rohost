@@ -17,6 +17,7 @@ import subprocess
 import time
 
 from .log import log
+from .textfix import repair_mojibake
 
 DEFAULT_ALLOW = ["write", "shell(git:*)", "shell(ls:*)", "shell(cat:*)"]
 DEFAULT_DENY = ["shell(rm)", "shell(git push)", "shell(sudo)"]
@@ -40,7 +41,7 @@ Rules:
 def _role_context() -> str:
     from .store import home
     role = home() / "ROLE.md"
-    return role.read_text() if role.exists() else ""
+    return role.read_text(encoding="utf-8", errors="replace") if role.exists() else ""
 
 
 # Prompt-size caps: a bigger prompt means a slower first reply, so only
@@ -148,6 +149,7 @@ def run(request: str, memories: list[dict], goals: list[dict],
     started = time.monotonic()
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace",
                               timeout=timeout)
     except subprocess.TimeoutExpired:
         log("copilot", f"run timed out after {time.monotonic()-started:.1f}s")
@@ -155,7 +157,7 @@ def run(request: str, memories: list[dict], goals: list[dict],
     except Exception as e:  # noqa: BLE001
         log("copilot", f"run error after {time.monotonic()-started:.1f}s: {e}")
         raise
-    out = (proc.stdout or proc.stderr).strip()
+    out = repair_mojibake((proc.stdout or proc.stderr).strip())
     log("copilot", f"run finished in {time.monotonic()-started:.1f}s "
                    f"(exit {proc.returncode}, {len(out)} chars)")
     return proc.returncode, out
@@ -192,6 +194,24 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
         sel.register(stream, selectors.EVENT_READ, kind)
         decoders[kind] = codecs.getincrementaldecoder("utf-8")("replace")
     out_parts: list[str] = []
+    emitted = 0  # chars of repaired reply already yielded as chunks
+
+    def chunk_delta(final: bool = False) -> str:
+        # Repair mojibake on the whole reply so far and yield only the
+        # new part; hold back a trailing partial mojibake sequence
+        # (e.g. a lone "â") until the next chunk completes it.
+        nonlocal emitted
+        raw = "".join(out_parts)
+        if not final:
+            for tail in ("â€", "â", "Ã", "Â"):
+                if raw.endswith(tail):
+                    raw = raw[:-len(tail)]
+                    break
+        fixed = repair_mojibake(raw)
+        delta = fixed[emitted:]
+        emitted = len(fixed)
+        return delta
+
     err_parts: list[str] = []
     err_line = ""
     last_output = last_heartbeat = time.monotonic()
@@ -221,13 +241,16 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                 if not data:  # EOF on this stream
                     sel.unregister(key.fileobj)
                     tail = decoders[kind].decode(b"", final=True)
-                    if kind == "chunk" and tail:
+                    if kind == "chunk":
                         out_parts.append(tail)
-                        yield {"type": "chunk", "text": tail}
+                        delta = chunk_delta(final=True)
+                        if delta:
+                            yield {"type": "chunk", "text": delta}
                     elif kind == "activity" and (err_line + tail).strip():
                         err_parts.append(err_line + tail)
                         yield {"type": "activity",
-                               "text": (err_line + tail).strip()}
+                               "text": repair_mojibake(
+                                   (err_line + tail).strip())}
                         err_line = ""
                     continue
                 last_output = time.monotonic()
@@ -236,7 +259,9 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                     continue
                 if kind == "chunk":
                     out_parts.append(text)
-                    yield {"type": "chunk", "text": text}
+                    delta = chunk_delta()
+                    if delta:
+                        yield {"type": "chunk", "text": delta}
                 else:
                     err_line += text
                     while "\n" in err_line:
@@ -244,7 +269,7 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                         if line.strip():
                             err_parts.append(line)
                             yield {"type": "activity",
-                                   "text": line.strip()}
+                                   "text": repair_mojibake(line.strip())}
     finally:
         sel.close()
         if proc.poll() is None:
@@ -259,9 +284,9 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
             except Exception:  # noqa: BLE001
                 pass
     code = proc.returncode or 0
-    out = "".join(out_parts).strip()
+    out = repair_mojibake("".join(out_parts).strip())
     if not out:
-        out = "\n".join(err_parts).strip()
+        out = repair_mojibake("\n".join(err_parts).strip())
     log("copilot", f"streaming run finished in "
                    f"{time.monotonic()-started:.1f}s "
                    f"(exit {code}, {len(out)} chars)")

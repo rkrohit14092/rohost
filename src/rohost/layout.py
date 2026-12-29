@@ -55,7 +55,7 @@ def init_layout(base: Path | None = None) -> Path:
         p = base / rel
         if not p.exists():
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content)
+            p.write_text(content, encoding="utf-8")
     return base
 
 
@@ -63,8 +63,8 @@ def daily_note(text: str, base: Path | None = None) -> Path:
     base = init_layout(base)
     p = base / "memory" / f"{date.today().isoformat()}.md"
     if not p.exists():
-        p.write_text(f"# {date.today().isoformat()}\n\n")
-    with p.open("a") as f:
+        p.write_text(f"# {date.today().isoformat()}\n\n", encoding="utf-8")
+    with p.open("a", encoding="utf-8") as f:
         f.write(f"- {text}\n")
     return p
 
@@ -82,7 +82,7 @@ def goal_workspace(title: str, detail: str = "",
     (gdir / "hidden_files").mkdir(parents=True, exist_ok=True)
     goal_md = gdir / "GOAL.md"
     if not goal_md.exists():
-        goal_md.write_text(f"# {title}\n\n{detail}\n\n## Progress\n")
+        goal_md.write_text(f"# {title}\n\n{detail}\n\n## Progress\n", encoding="utf-8")
     return gdir
 
 
@@ -91,9 +91,9 @@ def person_add(name: str, note: str = "", base: Path | None = None) -> Path:
     slug = slugify(name)
     p = base / "memory" / "people" / f"{slug}.md"
     if not p.exists():
-        p.write_text(f"# {name}\n\n{note}\n")
+        p.write_text(f"# {name}\n\n{note}\n", encoding="utf-8")
         index = base / "memory" / "people" / "INDEX.md"
-        with index.open("a") as f:
+        with index.open("a", encoding="utf-8") as f:
             f.write(f"- **{name}** — `memory/people/{slug}.md` — {note}\n")
     return p
 
@@ -103,7 +103,8 @@ def backup(message: str = "rohost backup", base: Path | None = None) -> str:
     base = init_layout(base)
     def git(*args):
         return subprocess.run(["git", "-C", str(base), *args],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
     if not (base / ".git").exists():
         git("init", "-q", "-b", "main")
     git("add", "-A")

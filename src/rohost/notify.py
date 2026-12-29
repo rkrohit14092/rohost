@@ -46,9 +46,9 @@ def _webhook(title: str, body: str) -> None:
     url = os.environ.get("ROHOST_NOTIFY_WEBHOOK", "")
     if not url:
         return
-    payload = json.dumps({"text": f"*{title}*\n{body}"}).encode()
+    payload = json.dumps({"text": f"*{title}*\n{body}"}).encode("utf-8")
     req = urllib.request.Request(url, data=payload,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json; charset=utf-8"})
     try:
         urllib.request.urlopen(req, timeout=10)
     except Exception:

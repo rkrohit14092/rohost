@@ -28,7 +28,7 @@ def start_project(store, home, task: str) -> dict:
                         "- [ ] Break into checkpointed steps\n"
                         "- [ ] Execute step by step, tests after each\n"
                         "- [ ] Final verification + report\n\n"
-                        "## Progress log\n")
+                        "## Progress log\n", encoding="utf-8")
     store.goal_add(task, detail=f"Long-running project, plan: {plan}")
     prompt = (
         f"Continue the long-running project: {task}. "

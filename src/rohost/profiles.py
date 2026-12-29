@@ -64,7 +64,7 @@ def apply_profile(store, home, role: str) -> bool:
         return False
     (home / "ROLE.md").write_text(
         f"# Role: {profile['title']}\n\n{profile['instructions']}\n\n"
-        f"Proactive check-ins focus on: {profile['checkin']}.\n")
+        f"Proactive check-ins focus on: {profile['checkin']}.\n", encoding="utf-8")
     existing = {g["title"] for g in store.goal_list()}
     for goal in profile["goals"]:
         if goal not in existing:

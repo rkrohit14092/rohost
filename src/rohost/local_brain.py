@@ -57,12 +57,12 @@ def run_local(request: str, memories: list, goals: list,
         return 0, (f"DRY RUN — local brain, nothing leaves this machine\n"
                    f"POST {url} model={model}\n\n{prompt}")
     req = urllib.request.Request(
-        url, data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"})
+        url, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json; charset=utf-8"})
     log("local", f"run started (model {model})")
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            data = json.loads(resp.read())
+            data = json.loads(resp.read().decode("utf-8", "replace"))
     except Exception as e:
         log("local", f"run error: {e}")
         return 1, (f"Local model unreachable at {url} ({e}).\n"

@@ -1412,7 +1412,8 @@ def start_copilot_login() -> dict:
         try:
             proc = subprocess.Popen(["copilot", "login"],
                                     stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True)
+                                    stderr=subprocess.STDOUT, text=True,
+                                    encoding="utf-8", errors="replace")
             for line in proc.stdout:
                 _login["output"].append(line.rstrip())
             proc.wait()
@@ -1619,8 +1620,8 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             self.wfile.write(body)
 
         def _json(self, payload: dict, status: int = 200):
-            self._send(json.dumps(payload).encode(),
-                       "application/json", status=status)
+            self._send(json.dumps(payload).encode("utf-8"),
+                       "application/json; charset=utf-8", status=status)
 
         def _chat_route(self):
             """(conversation_id, tail) for /api/chats/<id>[/tail], else None."""
@@ -1644,25 +1645,25 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                                 files.append({"name": f.name,
                                               "path": str(f.relative_to(home())),
                                               "size": f.stat().st_size})
-                self._send(json.dumps({"files": files[:100]}).encode(),
-                           "application/json")
+                self._send(json.dumps({"files": files[:100]}).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/copilot":
-                self._send(json.dumps(copilot_status()).encode(),
-                           "application/json")
+                self._send(json.dumps(copilot_status()).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/copilot/login":
                 self._send(json.dumps({"running": _login["running"],
-                                       "output": _login["output"]}).encode(),
-                           "application/json")
+                                       "output": _login["output"]}).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/settings":
-                self._send(json.dumps(settings_payload()).encode(),
-                           "application/json")
+                self._send(json.dumps(settings_payload()).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/state":
-                self._send(json.dumps(state_payload(store)).encode(),
-                           "application/json")
+                self._send(json.dumps(state_payload(store)).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/browser/state":
                 from .browser import state as browser_state
-                self._send(json.dumps(browser_state()).encode(),
-                           "application/json")
+                self._send(json.dumps(browser_state()).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/browser/screenshot":
                 from .browser import screenshot_png
                 png = screenshot_png()
@@ -1680,20 +1681,21 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 else:
                     self._json({"chat": chat})
             else:
-                self._send(PAGE.encode(), "text/html; charset=utf-8")
+                self._send(PAGE.encode("utf-8"), "text/html; charset=utf-8")
 
         def do_POST(self):
             if self.path.startswith("/api/upload"):
                 data = {}
             else:
                 length = int(self.headers.get("Content-Length", 0))
-                data = json.loads(self.rfile.read(length) or b"{}")
+                data = json.loads((self.rfile.read(length) or b"{}")
+                              .decode("utf-8", "replace"))
             if self.path == "/api/settings/home":
-                self._send(json.dumps(set_home(data.get("path", ""))).encode(),
-                           "application/json")
+                self._send(json.dumps(set_home(data.get("path", ""))).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/copilot/login":
-                self._send(json.dumps(start_copilot_login()).encode(),
-                           "application/json")
+                self._send(json.dumps(start_copilot_login()).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif urlparse(self.path).path == "/api/chats":
                 self._json({"chat": store.conversation_create()})
             elif (self._chat_route() is not None
@@ -1710,7 +1712,7 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 # Server-sent events: activity + chunk events as Copilot
                 # produces them, then done with the full saved reply.
                 self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
@@ -1719,7 +1721,7 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                             store, data.get("text", ""),
                             data.get("conversation_id")):
                         self.wfile.write(
-                            ("data: " + json.dumps(event) + "\n\n").encode())
+                            ("data: " + json.dumps(event) + "\n\n").encode("utf-8"))
                         self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     log("chat", "stream client disconnected")
@@ -1746,8 +1748,8 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                     reply = str(browse(a["url"], action=a.get("action", "click"),
                                        selector=a.get("selector", ""),
                                        value=a.get("value", ""), confirm=True))[:2000]
-                self._send(json.dumps({"reply": reply}).encode(),
-                           "application/json")
+                self._send(json.dumps({"reply": reply}).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path.startswith("/api/upload"):
                 from .layout import init_layout
                 from .store import home
@@ -1757,20 +1759,20 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                     int(self.headers.get("Content-Length", 0)))
                 dest.write_bytes(blob)
                 log("upload", f"{name} saved ({len(blob)} bytes)")
-                self._send(json.dumps({"saved": str(dest)}).encode(),
-                           "application/json")
+                self._send(json.dumps({"saved": str(dest)}).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/browser/takeover":
                 from .browser import set_takeover
                 on = bool(data.get("on"))
                 log("browser", "takeover requested" if on
                     else "hand-back requested")
-                self._send(json.dumps(set_takeover(on)).encode(),
-                           "application/json")
+                self._send(json.dumps(set_takeover(on)).encode("utf-8"),
+                           "application/json; charset=utf-8")
             elif self.path == "/api/remember":
                 store.remember(data.get("text", ""))
                 log("memory", f"remembered "
                               f"({len(data.get('text', ''))} chars)")
-                self._send(b'{"ok":true}', "application/json")
+                self._send(b'{"ok":true}', "application/json; charset=utf-8")
             else:
                 self.send_response(404)
                 self.end_headers()

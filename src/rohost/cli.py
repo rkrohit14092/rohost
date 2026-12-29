@@ -354,7 +354,7 @@ def main(argv=None) -> int:
             "[Unit]\nDescription=Rohost personal agent daemon\n"
             "After=network-online.target\n\n[Service]\n"
             f"ExecStart={exe} daemon\nRestart=always\nRestartSec=10\n\n"
-            "[Install]\nWantedBy=default.target\n")
+            "[Install]\nWantedBy=default.target\n", encoding="utf-8")
         print("installed ~/.config/systemd/user/rohost.service")
         print("enable: systemctl --user enable --now rohost")
         print("survive logout: loginctl enable-linger $USER")
