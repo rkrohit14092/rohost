@@ -124,7 +124,8 @@ def main(argv=None) -> int:
     br.add_argument("url")
     bl = sub.add_parser("browser-login", help="headed login; profile persists")
     bl.add_argument("url")
-    ui = sub.add_parser("ui", help="local web chat UI (127.0.0.1 only)")
+    ui = sub.add_parser("app", help="desktop application window")
+    sub.add_parser("ui", help="local web chat UI (127.0.0.1 only)")
     ui.add_argument("--port", type=int, default=8765)
     ap = sub.add_parser("approvals", help="pending approval cards")
     ap.add_argument("decision", nargs="?", choices=["approve", "deny"])
@@ -222,6 +223,9 @@ def main(argv=None) -> int:
         print(_json.dumps(browse(args.url, headed=args.cmd == "browser-login"),
                           indent=2)[:4000])
         return 0
+    if args.cmd == "app":
+        from .app import run_app
+        return run_app()
     if args.cmd == "ui":
         from .webui import serve_ui
         serve_ui(port=args.port)
