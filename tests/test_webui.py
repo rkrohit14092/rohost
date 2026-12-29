@@ -77,5 +77,15 @@ class WebUiTest(unittest.TestCase):
         self.assertNotIn("GitHub " + "Copilot", PAGE)
         self.assertNotIn("M" + "use", PAGE)
 
+    def test_sidebar_collapse(self):
+        for marker in ('id="sidebar"', 'id="sidebar-toggle"',
+                       'aria-controls="sidebar"', "toggleSidebar",
+                       "rohost-sidebar", "data-sidebar=collapsed",
+                       "dataset.sidebar", 'title="Settings"',
+                       'title="New chat"'):
+            self.assertIn(marker, PAGE)
+        self.assertNotIn("GitHub " + "Copilot", PAGE)
+        self.assertNotIn("M" + "use", PAGE)
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,9 +27,11 @@ PAGE = """<!doctype html>
 <title>Rohost — your personal agent</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script>try{var p=localStorage.getItem('rohost-preset'),
-t=localStorage.getItem('rohost-theme');
+t=localStorage.getItem('rohost-theme'),
+sb=localStorage.getItem('rohost-sidebar');
 if(p)document.documentElement.dataset.preset=p;
-if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+if(t)document.documentElement.dataset.theme=t;
+if(sb==='collapsed')document.documentElement.dataset.sidebar='collapsed'}catch(e){}</script>
 <style>
 :root{
   --bg:#f6f3ee;--surface:rgba(255,253,250,.82);--surface-solid:#fffdfa;
@@ -145,6 +147,40 @@ aside{position:relative;z-index:2;width:272px;flex:0 0 272px;display:flex;
   background:var(--surface);backdrop-filter:blur(22px) saturate(1.5);
   -webkit-backdrop-filter:blur(22px) saturate(1.5);
   border-right:1px solid var(--border)}
+#sidebar{transition:width .32s var(--ease),flex-basis .32s var(--ease),
+  padding .32s var(--ease)}
+#sidebar-toggle{display:inline-grid;place-items:center;width:38px;height:38px;
+  flex:0 0 38px;border:1px solid var(--border);border-radius:12px;
+  background:var(--surface2);color:var(--muted);
+  transition:all .22s var(--ease)}
+#sidebar-toggle:hover{color:var(--text);border-color:var(--accent);
+  transform:translateY(-1px)}
+#sidebar-toggle svg{width:19px;height:19px;transition:transform .32s var(--ease)}
+#sidebar-toggle .chev{transition:transform .32s var(--ease);
+  transform-box:fill-box;transform-origin:center}
+html[data-sidebar=collapsed] #sidebar-toggle .chev{transform:scaleX(-1)}
+/* collapsed: slim icon-only rail */
+html[data-sidebar=collapsed] #sidebar{width:76px;flex-basis:76px;
+  padding:24px 12px 16px}
+html[data-sidebar=collapsed] #sidebar .brand{justify-content:center;
+  padding:2px 0 18px}
+html[data-sidebar=collapsed] #sidebar .brand .txt,
+html[data-sidebar=collapsed] #sidebar .side-label,
+html[data-sidebar=collapsed] #sidebar .chat-list,
+html[data-sidebar=collapsed] #sidebar .side-foot,
+html[data-sidebar=collapsed] #sidebar nav button .lbl,
+html[data-sidebar=collapsed] #sidebar .new-chat .lbl,
+html[data-sidebar=collapsed] #copilot-pill-text,
+html[data-sidebar=collapsed] #copilot-pill-link{display:none}
+html[data-sidebar=collapsed] #sidebar nav button{justify-content:center;
+  padding:12px 0}
+html[data-sidebar=collapsed] #sidebar nav button.active::before{left:-12px}
+html[data-sidebar=collapsed] #sidebar .badge{position:absolute;margin:0;
+  transform:translate(15px,-13px)}
+html[data-sidebar=collapsed] #sidebar .new-chat{padding:12px 0;font-size:18px}
+html[data-sidebar=collapsed] #copilot-pill{justify-content:center;
+  padding:13px 0}
+html[data-sidebar=collapsed] #copilot-pill .dot{margin:0}
 .brand{display:flex;align-items:center;gap:13px;padding:2px 10px 20px}
 .avatar{width:44px;height:44px;border-radius:15px;flex:0 0 44px;
   display:grid;place-items:center;color:var(--on-accent);font-weight:750;font-size:20px;
@@ -408,6 +444,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
 }
 @media(max-width:760px){
   aside{width:70px;flex-basis:70px;padding:18px 11px}
+  html[data-sidebar=collapsed] #sidebar{width:70px;flex-basis:70px;
+    padding:18px 11px}
   .brand .txt,nav button .lbl,.side-foot,.side-label,.chat-list,.new-chat,#copilot-pill{display:none}
   .brand{justify-content:center;padding-bottom:14px}
   nav button{justify-content:center;padding:12px 0}
@@ -421,25 +459,25 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
 }
 </style></head><body>
 
-<aside>
+<aside id="sidebar">
   <div class="brand"><div class="avatar">R</div>
     <div class="txt"><h1>Rohost</h1><div class="sub">Personal agent</div></div>
   </div>
-  <button class="new-chat" id="new-chat">+ New chat</button>
+  <button class="new-chat" id="new-chat" title="New chat">+ <span class="lbl">New chat</span></button>
   <div class="side-label">Chats</div>
   <div class="chat-list" id="chat-list">
     <button class="chat-item active" type="button">Current conversation</button>
   </div>
   <div class="side-label">Workspace</div>
   <nav id="nav">
-    <button type="button" data-view="chat" class="active" onclick="showView(\'chat\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="lbl">Chat</span></button>
-    <button type="button" data-view="goals" onclick="showView(\'goals\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="lbl">Goals</span><span class="badge" id="b-goals"></span></button>
-    <button type="button" data-view="schedules" onclick="showView(\'schedules\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span class="lbl">Schedules</span><span class="badge" id="b-schedules"></span></button>
-    <button type="button" data-view="approvals" onclick="showView(\'approvals\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg><span class="lbl">Approvals</span><span class="badge alert" id="b-approvals"></span></button>
-    <button type="button" data-view="library" onclick="showView(\'library\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span class="lbl">Library / Files</span><span class="badge" id="b-library"></span></button>
-    <button type="button" data-view="memory" onclick="showView(\'memory\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="lbl">Memory</span><span class="badge" id="b-memory"></span></button>
-    <button type="button" data-view="notifications" onclick="showView(\'notifications\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span><span class="badge" id="b-notifications"></span></button>
-    <button type="button" data-view="settings" onclick="showView(\'settings\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="lbl">Settings</span></button>
+    <button type="button" data-view="chat" title="Chat" aria-label="Chat" class="active" onclick="showView(\'chat\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="lbl">Chat</span></button>
+    <button type="button" data-view="goals" title="Goals" aria-label="Goals" onclick="showView(\'goals\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="lbl">Goals</span><span class="badge" id="b-goals"></span></button>
+    <button type="button" data-view="schedules" title="Schedules" aria-label="Schedules" onclick="showView(\'schedules\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span class="lbl">Schedules</span><span class="badge" id="b-schedules"></span></button>
+    <button type="button" data-view="approvals" title="Approvals" aria-label="Approvals" onclick="showView(\'approvals\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg><span class="lbl">Approvals</span><span class="badge alert" id="b-approvals"></span></button>
+    <button type="button" data-view="library" title="Library / Files" aria-label="Library / Files" onclick="showView(\'library\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span class="lbl">Library / Files</span><span class="badge" id="b-library"></span></button>
+    <button type="button" data-view="memory" title="Memory" aria-label="Memory" onclick="showView(\'memory\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="lbl">Memory</span><span class="badge" id="b-memory"></span></button>
+    <button type="button" data-view="notifications" title="Notifications" aria-label="Notifications" onclick="showView(\'notifications\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span><span class="badge" id="b-notifications"></span></button>
+    <button type="button" data-view="settings" title="Settings" aria-label="Settings" onclick="showView(\'settings\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="lbl">Settings</span></button>
   </nav>
   <div class="link-pill" id="copilot-pill" role="status"
     aria-label="Copilot link status">
@@ -457,7 +495,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
 </aside>
 
 <main>
-  <header><h2 id="view-title">Chat</h2>
+  <header><button type="button" id="sidebar-toggle" aria-expanded="true"
+      aria-controls="sidebar" title="Collapse sidebar (Ctrl+B)"
+      aria-label="Collapse sidebar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9.5 4v16"/><path class="chev" d="m16.5 9.5-2.5 2.5 2.5 2.5"/></svg></button>
+    <h2 id="view-title">Chat</h2>
     <span class="link-pill" id="copilot-pill-header" role="status"
       aria-label="Copilot link status">
       <span class="dot checking" id="copilot-pill-header-dot"></span>
@@ -659,6 +701,33 @@ document.querySelectorAll('.chip').forEach(c=>
 /* navigation */
 document.querySelectorAll('#nav button').forEach(b=>
   b.addEventListener('click',()=>showView(b.dataset.view)));
+
+/* sidebar collapse / expand (persisted, applied pre-paint in <head>) */
+function syncSidebarToggle(){
+  const collapsed=document.documentElement.dataset.sidebar==='collapsed';
+  const btn=$('sidebar-toggle');if(!btn)return;
+  btn.setAttribute('aria-expanded',String(!collapsed));
+  btn.title=(collapsed?'Expand':'Collapse')+' sidebar (Ctrl+B)';
+  btn.setAttribute('aria-label',(collapsed?'Expand':'Collapse')+' sidebar');
+}
+function toggleSidebar(){
+  const root=document.documentElement;
+  const collapsed=root.dataset.sidebar!=='collapsed';
+  if(collapsed)root.dataset.sidebar='collapsed';
+  else delete root.dataset.sidebar;
+  try{localStorage.setItem('rohost-sidebar',
+    collapsed?'collapsed':'expanded')}catch(e){}
+  syncSidebarToggle();
+}
+try{$('sidebar-toggle').onclick=toggleSidebar;syncSidebarToggle();
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&
+     (e.key==='b'||e.key==='B')){
+    const t=e.target;
+    if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||
+       t.isContentEditable))return;
+    e.preventDefault();toggleSidebar();}
+})}catch(e){console.error(e)}
 
 /* chat */
 function scroll(){chat.scrollTop=chat.scrollHeight}
