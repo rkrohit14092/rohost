@@ -97,5 +97,14 @@ class WebUiTest(unittest.TestCase):
         self.assertNotIn("GitHub " + "Copilot", PAGE)
         self.assertNotIn("M" + "use", PAGE)
 
+    def test_sleek_dark_default(self):
+        # sleek neutral dark + slim rail are the first-run defaults
+        for marker in ("p||'neutral-dark'", "sb!=='expanded'",
+                       'placeholder="Message Rohost"', "--col:760px",
+                       "border-radius:32px","activity-chip",
+                       "chipFor","Opening browser","Running tests"):
+            self.assertIn(marker, PAGE)
+
 if __name__ == "__main__":
     unittest.main()
+
