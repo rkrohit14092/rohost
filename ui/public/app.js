@@ -17,22 +17,13 @@ const post = (path, body) => api(path, {method: 'POST',
   headers: {'Content-Type': 'application/json'},
   body: JSON.stringify(body || {})});
 
-/* animated mascot (Rohost's own house/host character) */
-const MASCOT = '<svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none"'
-  + ' stroke="currentColor" stroke-width="4" stroke-linecap="round"'
-  + ' stroke-linejoin="round" aria-hidden="true"><g class="m-bob">'
-  + '<path d="M9 29 L32 11 L55 29"/>'
-  + '<path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/>'
-  + '<circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/>'
-  + '<circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/>'
-  + '<path d="M27.5 44 Q32 47.5 36.5 44"/>'
-  + '<path class="m-arm" d="M47 41 Q54 38 55.5 30"/>'
-  + '<path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14'
-  + ' l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/>'
-  + '</g></svg>';
+/* animated mascot: Rohost's mint coder creature (assets/logo.png,
+   cropped head/ears); CSS floats it idle, bobs+glows while working,
+   wiggles on hover. Old house SVG kept as assets/logo.svg. */
+const MASCOT = '<img class="logo-mark mascot m-bob" src="/logo.png"'
+  + ' alt="" aria-hidden="true">';
 $('brand-mark').innerHTML = MASCOT;
 $('welcome-avatar').innerHTML = MASCOT;
-$('thinking-mascot').innerHTML = MASCOT;
 let toastTimer = null;
 function toast(msg) {
   const el = $('toast');
@@ -42,10 +33,55 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('on'), 4200);
 }
 /* thinking state: body.working animates the top-center mascot avatar
-   (faster bob, spinning spark, ring pulse). Activity text stays in the
+   (faster bob, glow, ring pulse). Activity text stays in the
    small chips in the chat stream, never on the avatar. */
-let workingCount = 0;
-function setWorking(on) {
+/* mascot variants per task: idle logo, thinking, browsing, coding,
+   success (3s after done); approval waiting = thinking + badge */
+const MASCOT_STATES = {idle: '/logo.png',
+  thinking: '/mascot/thinking.png', browsing: '/mascot/browsing.png',
+  coding: '/mascot/coding.png', success: '/mascot/success.png'};
+for (const src of Object.values(MASCOT_STATES)) {
+  const i = new Image(); i.src = src;  // preload for instant crossfade
+}
+let workingCount = 0, activityState = 'thinking', approvalWaiting = 0;
+let mascotState = 'idle', successUntil = 0, successTimer = null;
+function paintMascot(state) {
+  if (state === mascotState) return;
+  mascotState = state;
+  const front = $('mascot-front'), back = $('mascot-back');
+  if (!front || !back) return;
+  const showing = front.classList.contains('on') ? front : back;
+  const hidden = showing === front ? back : front;
+  hidden.src = MASCOT_STATES[state] || MASCOT_STATES.idle;
+  hidden.classList.add('on'); showing.classList.remove('on');
+  $('thinking-avatar').dataset.state = state;
+}
+function refreshMascot() {
+  const badge = $('mascot-badge');
+  if (badge) {
+    badge.hidden = !approvalWaiting;
+    badge.textContent = approvalWaiting || '';
+  }
+  if (approvalWaiting > 0) paintMascot('thinking');
+  else if (workingCount > 0) paintMascot(activityState);
+  else if (Date.now() < successUntil) paintMascot('success');
+  else paintMascot('idle');
+}
+function setApprovalWaiting(n) {
+  approvalWaiting = Math.max(0, n || 0);
+  refreshMascot();
+}
+function mascotForActivity(activity) {
+  const label = chipLabel(activity) || '';
+  if (label === 'Opening browser' || label === 'Researching')
+    activityState = 'browsing';
+  else if (['Running tests', 'Working on files', 'Reading files',
+            'Running command', 'Saving file'].includes(label))
+    activityState = 'coding';
+  else if (label) activityState = 'thinking';
+  refreshMascot();
+}
+function setWorking(on, ok) {
   workingCount = Math.max(0, workingCount + (on ? 1 : -1));
   const active = workingCount > 0;
   document.body.classList.toggle('working', active);
@@ -53,6 +89,13 @@ function setWorking(on) {
   avatar.dataset.tip = active ? 'Rohost is working…' : 'Rohost';
   avatar.setAttribute('aria-label',
     active ? 'Rohost is working' : 'Rohost');
+  if (on) { activityState = 'thinking'; successUntil = 0; }
+  else if (!active && ok !== false) {
+    successUntil = Date.now() + 3000;
+    clearTimeout(successTimer);
+    successTimer = setTimeout(refreshMascot, 3050);
+  }
+  refreshMascot();
 }
 
 /* ---------- navigation ---------- */
@@ -168,6 +211,7 @@ async function refreshState(force) {
   lastApprovals = s.approvals || [];
   renderInlineApprovals(lastApprovals, s.signin_requests || []);
   badge('approvals', lastApprovals.length + (s.signin_requests || []).length);
+  setApprovalWaiting(lastApprovals.length + (s.signin_requests || []).length);
   renderSigninCard((s.signin_requests || [])[0] || null, s.vault);
   items($('list-approvals'), lastApprovals, (a) =>
     '<div class="item"><div class="t">'
@@ -707,6 +751,7 @@ async function submitText(text) {
 
   const chips = [];
   function addChip(activity) {
+    mascotForActivity(activity);
     const label = chipLabel(activity);
     if (!label) return;
     const last = chips[chips.length - 1];
@@ -729,6 +774,7 @@ async function submitText(text) {
 
   let reply = '';
   let sawChunk = false;
+  let streamOk = true;
   try {
     const ctrl = new AbortController();
     const abortTimer = setTimeout(() => ctrl.abort(), 15 * 60 * 1000);
@@ -763,6 +809,7 @@ async function submitText(text) {
         if (ev.type === 'start' && ev.conversation_id) {
           currentChatId = ev.conversation_id;
         } else if (ev.type === 'error') {
+          streamOk = false;
           reply = ev.text || ev.error || 'Something went wrong.';
           bubble.style.display = '';
           renderRich(bubble, reply);
@@ -788,6 +835,7 @@ async function submitText(text) {
       }
     }
   } catch (e) {
+    streamOk = false;
     if (!reply) {
       reply = 'Something went wrong reaching Rohost (' + e.message
         + '). Is the backend running? Start everything with `rohost ui`.';
@@ -810,7 +858,7 @@ async function submitText(text) {
   actions.appendChild(makeCopyBtn(() => clean));
   row.appendChild(actions);
   appendOptions(row, options);
-  setWorking(false);
+  setWorking(false, streamOk);
   sending = false;
   scrollChat();
   loadChats(false);

@@ -17,6 +17,9 @@ rohost = "rohost.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+rohost = ["*.png", "mascot/*.png"]
+
 [project.optional-dependencies]
 browser = ["playwright>=1.40"]
 vault = ["keyring>=24"]

@@ -29,7 +29,7 @@ from .store import Store
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Rohost — your personal agent</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%2317171b%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23f5f5f7%22%20stroke-width%3D%224%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9%2029%20L32%2011%20L55%2029%22%2F%3E%3Cpath%20d%3D%22M17%2025%20V49%20a4%204%200%200%200%204%204%20H43%20a4%204%200%200%200%204-4%20V25%22%2F%3E%3Cpath%20d%3D%22M27.5%2044%20Q32%2047.5%2036.5%2044%22%2F%3E%3C%2Fg%3E%3Ccircle%20cx%3D%2226%22%20cy%3D%2237%22%20r%3D%222.7%22%20fill%3D%22%23f5f5f7%22%2F%3E%3Ccircle%20cx%3D%2238%22%20cy%3D%2237%22%20r%3D%222.7%22%20fill%3D%22%23f5f5f7%22%2F%3E%3C%2Fsvg%3E">
+<link rel="icon" type="image/png" href="/favicon.png">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script>try{var p=localStorage.getItem('rohost-preset'),
 t=localStorage.getItem('rohost-theme'),
@@ -120,20 +120,23 @@ html[data-sidebar=collapsed] #copilot-pill .dot{margin:0}
 .brand{display:flex;align-items:center;gap:12px;padding:2px 8px 18px}
 .avatar{width:40px;height:40px;border-radius:50%;flex:0 0 40px;display:grid;
   place-items:center;color:var(--bg);background:var(--text)}
-.logo-mark{width:60%;height:60%;display:block}
-/* animated mascot logo: gentle bob, blinking eyes, wave on hover */
-.mascot .m-bob{animation:mascot-bob 3.2s ease-in-out infinite}
-.mascot .m-eye{transform-box:fill-box;transform-origin:center;
-  animation:mascot-blink 4.6s infinite}
-.mascot .m-arm{transform-box:fill-box;transform-origin:0% 100%}
-.avatar:hover .mascot .m-arm{animation:mascot-wave .7s ease-in-out 3}
-.mascot .m-spark{transform-box:fill-box;transform-origin:center;opacity:.35}
-body.working .mascot .m-bob{animation-duration:.9s}
-body.working .mascot .m-spark{opacity:1;animation:mascot-spin 1.1s linear infinite}
-@keyframes mascot-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.6px)}}
-@keyframes mascot-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
-@keyframes mascot-wave{0%,100%{transform:rotate(0)}50%{transform:rotate(-24deg)}}
-@keyframes mascot-spin{to{transform:rotate(360deg)}}
+.logo-mark{width:100%;height:100%;display:block}
+/* animated mascot logo: mint coder creature (/logo.png) in a circular
+   mask; gentle float + slight tilt idle, faster bob + mint glow while
+   working, wiggle on hover. Old house SVG kept as assets/logo.svg. */
+.mascot{border-radius:50%;object-fit:cover;
+  animation:mascot-float 3.6s ease-in-out infinite}
+.avatar:hover .mascot,.brand:hover .mascot,#thinking-avatar:hover .mascot{
+  animation:mascot-wiggle .7s ease-in-out 2}
+body.working .mascot{animation:mascot-working .9s ease-in-out infinite;
+  box-shadow:0 0 0 2px rgba(127,231,196,.55),0 0 18px rgba(127,231,196,.55)}
+@keyframes mascot-float{0%,100%{transform:translateY(0) rotate(-1.2deg)}
+  50%{transform:translateY(-3px) rotate(1.2deg)}}
+@keyframes mascot-working{0%,100%{transform:translateY(0) rotate(-2deg)}
+  50%{transform:translateY(-4px) rotate(2deg)}}
+@keyframes mascot-wiggle{0%,100%{transform:rotate(0)}
+  25%{transform:rotate(-6deg) scale(1.05)}
+  75%{transform:rotate(6deg) scale(1.05)}}
 /* thinking state: small round mascot avatar floating top-center.
    Animates while working (body.working mascot rules above) with a soft
    ring pulse; no activity text, tiny label on hover only. */
@@ -142,7 +145,14 @@ body.working .mascot .m-spark{opacity:1;animation:mascot-spin 1.1s linear infini
   background:var(--surface2);color:var(--text);border:1px solid var(--border);
   box-shadow:var(--shadow);transform:translateX(-50%);
   transition:width .25s var(--ease),height .25s var(--ease)}
-#thinking-avatar .mascot{width:34px;height:34px}
+#thinking-avatar .mascot{width:100%;height:100%}
+.mascot-layer{position:absolute;inset:0;opacity:0;transition:opacity .35s ease}
+.mascot-layer.on{opacity:1}
+.mascot-badge{position:absolute;top:-4px;right:-4px;z-index:2;min-width:19px;
+  height:19px;padding:0 5px;border-radius:99px;display:grid;place-items:center;
+  background:var(--amber,#f5b544);color:#201503;font-size:11.5px;font-weight:800;
+  border:2px solid var(--bg);box-sizing:border-box}
+.mascot-badge[hidden]{display:none}
 #thinking-avatar::before{content:"";position:absolute;inset:-1px;
   border-radius:50%;border:2px solid var(--muted);opacity:0;pointer-events:none}
 body.working #thinking-avatar{width:54px;height:54px}
@@ -233,7 +243,7 @@ header .status{font-size:13px;color:var(--muted)}
 .row.me .msg{background:var(--me);color:var(--me-text)}
 .welcome{text-align:center;padding:64px 10px 20px;animation:rise .5s var(--ease)}
 .welcome .avatar{width:88px;height:88px;font-size:30px;margin:0 auto 18px}
-.welcome .logo-mark{width:72%;height:72%}
+.welcome .logo-mark{width:100%;height:100%}
 .welcome h3{font-size:30px;margin:0 0 8px;letter-spacing:-.035em;font-weight:720}
 .welcome p{color:var(--muted);margin:0 auto;max-width:460px;font-size:15px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:22px 0 6px}
@@ -563,10 +573,10 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;
 img,svg,video{max-width:100%}
 @media(max-width:760px){.msg-col,.stream-wrap{max-width:min(88%,100%)}}
 </style></head><body>
-<div id="thinking-avatar" data-tip="Rohost" role="status" aria-label="Rohost"><svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="m-bob"><path d="M9 29 L32 11 L55 29"/><path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/><circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/><circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/><path d="M27.5 44 Q32 47.5 36.5 44"/><path class="m-arm" d="M47 41 Q54 38 55.5 30"/><path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14 l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/></g></svg></div>
+<div id="thinking-avatar" data-tip="Rohost" role="status" aria-label="Rohost"><img class="logo-mark mascot m-bob mascot-layer on" id="mascot-front" src="/logo.png" alt="" aria-hidden="true"><img class="logo-mark mascot m-bob mascot-layer" id="mascot-back" src="/logo.png" alt="" aria-hidden="true"><span class="mascot-badge" id="mascot-badge" hidden></span></div>
 
 <aside id="sidebar">
-  <div class="brand"><div class="avatar"><svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="m-bob"><path d="M9 29 L32 11 L55 29"/><path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/><circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/><circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/><path d="M27.5 44 Q32 47.5 36.5 44"/><path class="m-arm" d="M47 41 Q54 38 55.5 30"/><path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14 l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/></g></svg></div>
+  <div class="brand"><div class="avatar"><img class="logo-mark mascot m-bob" src="/logo.png" alt="" aria-hidden="true"></div>
     <div class="txt"><h1>Rohost</h1><div class="sub">Personal agent</div></div>
   </div>
   <button class="new-chat" id="new-chat" title="New chat">+ <span class="lbl">New chat</span></button>
@@ -625,7 +635,7 @@ img,svg,video{max-width:100%}
   <section class="view active" id="view-chat">
     <div id="chat"><div class="thread" id="thread">
       <div class="welcome" id="welcome">
-        <div class="avatar"><svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="m-bob"><path d="M9 29 L32 11 L55 29"/><path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/><circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/><circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/><path d="M27.5 44 Q32 47.5 36.5 44"/><path class="m-arm" d="M47 41 Q54 38 55.5 30"/><path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14 l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/></g></svg></div>
+        <div class="avatar"><img class="logo-mark mascot m-bob" src="/logo.png" alt="" aria-hidden="true"></div>
         <h3>Hi, I'm Rohost</h3>
         <p>Your personal agent, running on this machine. Give me a task,
            ask a question, or pick a starting point below.</p>
@@ -1158,8 +1168,45 @@ function revealCopy(msg){
 /* thinking state: body.working animates the top-center mascot avatar
    (faster bob, spinning spark, ring pulse). Activity text stays in the
    small chips in the chat stream, never on the avatar. */
-let workingCount=0;
-function setWorking(on){
+/* mascot variants per task: idle logo, thinking, browsing, coding,
+   success (3s after done); approval waiting = thinking + badge */
+const MASCOT_STATES={idle:'/logo.png',thinking:'/mascot/thinking.png',
+  browsing:'/mascot/browsing.png',coding:'/mascot/coding.png',
+  success:'/mascot/success.png'};
+Object.values(MASCOT_STATES).forEach(src=>{const i=new Image();i.src=src});
+let workingCount=0,activityState='thinking',approvalWaiting=0;
+let mascotState='idle',successUntil=0,successTimer=null;
+function paintMascot(state){
+  if(state===mascotState)return;mascotState=state;
+  const front=document.getElementById('mascot-front'),
+    back=document.getElementById('mascot-back');
+  if(!front||!back)return;
+  const showing=front.classList.contains('on')?front:back;
+  const hidden=showing===front?back:front;
+  hidden.src=MASCOT_STATES[state]||MASCOT_STATES.idle;
+  hidden.classList.add('on');showing.classList.remove('on');
+  document.getElementById('thinking-avatar').dataset.state=state;
+}
+function refreshMascot(){
+  const badge=document.getElementById('mascot-badge');
+  if(badge){badge.hidden=!approvalWaiting;
+    badge.textContent=approvalWaiting||''}
+  if(approvalWaiting>0)paintMascot('thinking');
+  else if(workingCount>0)paintMascot(activityState);
+  else if(Date.now()<successUntil)paintMascot('success');
+  else paintMascot('idle');
+}
+function setApprovalWaiting(n){
+  approvalWaiting=Math.max(0,n||0);refreshMascot();
+}
+function mascotForChip(icon,label){
+  if(icon==='browser'||label==='Researching')activityState='browsing';
+  else if(['test','file','run','upload'].includes(icon))
+    activityState='coding';
+  else if(label)activityState='thinking';
+  refreshMascot();
+}
+function setWorking(on,ok){
   workingCount=Math.max(0,workingCount+(on?1:-1));
   const active=workingCount>0;
   document.body.classList.toggle('working',active);
@@ -1168,6 +1215,12 @@ function setWorking(on){
     avatar.dataset.tip=active?'Rohost is working…':'Rohost';
     avatar.setAttribute('aria-label',active?'Rohost is working':'Rohost');
   }
+  if(on){activityState='thinking';successUntil=0}
+  else if(!active&&ok!==false){
+    successUntil=Date.now()+3000;clearTimeout(successTimer);
+    successTimer=setTimeout(refreshMascot,3050);
+  }
+  refreshMascot();
 }
 function addTyping(){
   setWorking(true);
@@ -1247,6 +1300,7 @@ function addActivityChip(text,done){
   const row=document.createElement('div');row.className='chip-row';
   const wrap=document.createElement('div');wrap.className='activity-chips';
   const c=chipFor(text);
+  if(c)mascotForChip(c.icon,c.label);
   if(!c)return wrap;
   wrap.appendChild(makeChip(c.icon,c.label,!!done));
   row.appendChild(wrap);thread.appendChild(row);scroll();
@@ -1276,6 +1330,7 @@ function addStreamingMsg(){
   return {
     activity(text){
       const c=chipFor(text);
+      if(c)mascotForChip(c.icon,c.label);
       const last=chips.lastElementChild;
       if(c&&(!last||last.dataset.label!==c.label)){
         finishChips(chips);
@@ -1501,6 +1556,7 @@ async function refresh(){
   let s;try{s=await(await fetch('/api/state')).json()}catch(e){return}
   badge('b-goals',s.goals.length);badge('b-schedules',s.schedules.length);
   badge('b-approvals',s.approvals.length+(s.signin_requests||[]).length);
+  setApprovalWaiting(s.approvals.length+(s.signin_requests||[]).length);
   renderSigninCard((s.signin_requests||[])[0]||null,s.vault);
   badge('b-memory',s.memories.length);
   badge('b-notifications',s.notifications.length);
@@ -2568,7 +2624,26 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
             if not self._guard():
                 return
             path = urlparse(self.path).path
-            if path == "/api/version":
+            if path in ("/logo.png", "/favicon.png", "/favicon.ico"):
+                name = "favicon.png" if "favicon" in path else "logo.png"
+                try:
+                    self._send((Path(__file__).with_name(name))
+                               .read_bytes(), "image/png")
+                except OSError:
+                    self._send(b"", "image/png", status=404)
+            elif path.startswith("/mascot/") and path.endswith(".png"):
+                name = path[len("/mascot/"):-len(".png")]
+                if name not in ("thinking", "browsing", "coding",
+                                "success"):
+                    self._send(b"", "image/png", status=404)
+                else:
+                    try:
+                        self._send((Path(__file__).parent / "mascot"
+                                    / (name + ".png")).read_bytes(),
+                                   "image/png")
+                    except OSError:
+                        self._send(b"", "image/png", status=404)
+            elif path == "/api/version":
                 self._json(build_info())
             elif path == "/api/files":
                 from .store import home

@@ -134,6 +134,7 @@ class NodeUiFilesTest(unittest.TestCase):
             self.assertIn(marker, html)
         for marker in ("/api/ask/stream", "activity-chip", "option-btn",
                        "makeCopyBtn", "Copy code", "mascot", "m-bob",
+                       '/logo.png',
                        "/api/copilot", "/api/settings/model",
                        "/api/browser/takeover", "/api/approve",
                        "/api/version", "loadChats",
@@ -142,6 +143,26 @@ class NodeUiFilesTest(unittest.TestCase):
                        "noopener noreferrer"):
             self.assertIn(marker, js)
         self.assertIn(".bubble .md-link", css)
+        for marker in ("mascot-float", "mascot-working", "mascot-wiggle",
+                       "body.working .mascot", "border-radius:50%",
+                       "object-fit:cover"):
+            self.assertIn(marker, css)
+        self.assertIn('rel="icon" type="image/png" href="/favicon.png"',
+                      html)
+        for name in ("thinking", "browsing", "coding", "success"):
+            self.assertIn(f"/mascot/{name}.png", js)
+            data = (ui / f"public/mascot/{name}.png").read_bytes()
+            self.assertTrue(data.startswith(b"\x89PNG"), name)
+        for marker in ("MASCOT_STATES", "paintMascot", "mascotForActivity",
+                       "setApprovalWaiting", "successUntil"):
+            self.assertIn(marker, js)
+        for marker in ("mascot-layer", "mascot-badge",
+                       "transition:opacity .35s"):
+            self.assertIn(marker, css)
+        self.assertIn('id="mascot-badge"', html)
+        for rel in ("public/logo.png", "public/favicon.png"):
+            data = (ui / rel).read_bytes()
+            self.assertTrue(data.startswith(b"\x89PNG"), rel)
         # reference look: near-black canvas, taupe user bubble, pill composer
         for marker in ("--bg:#171717", "--me:#93876f", "--agent:#262626",
                        "border-radius:999px", "width:68px"):

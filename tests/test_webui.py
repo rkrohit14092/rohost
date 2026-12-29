@@ -79,13 +79,22 @@ class WebUiTest(unittest.TestCase):
         self.assertNotIn("M" + "use", PAGE)
 
     def test_logo_mark_and_favicon(self):
-        self.assertEqual(PAGE.count('class="logo-mark mascot"'), 3)
-        self.assertIn('rel="icon"', PAGE)
-        self.assertIn("data:image/svg+xml,", PAGE)
-        logo = Path(__file__).resolve().parent.parent / "assets" / "logo.svg"
-        svg = logo.read_text()
+        # mint coder-creature PNG logo in rail, welcome, thinking avatar
+        self.assertEqual(PAGE.count('class="logo-mark mascot m-bob"'), 2)
+        self.assertEqual(PAGE.count('src="/logo.png"'), 4)  # +2 crossfade layers
+        self.assertIn('rel="icon" type="image/png" href="/favicon.png"',
+                      PAGE)
+        root = Path(__file__).resolve().parent.parent
+        for rel, magic in (("assets/logo.png", b"\x89PNG"),
+                           ("assets/favicon.png", b"\x89PNG"),
+                           ("src/rohost/logo.png", b"\x89PNG"),
+                           ("src/rohost/favicon.png", b"\x89PNG")):
+            data = (root / rel).read_bytes()
+            self.assertTrue(data.startswith(magic), rel)
+            self.assertGreater(len(data), 1000, rel)
+        # old house SVG kept as fallback file
+        svg = (root / "assets" / "logo.svg").read_text()
         self.assertIn('viewBox="0 0 64 64"', svg)
-        self.assertIn("prefers-color-scheme: dark", svg)
         self.assertNotIn("gradient", svg)
 
     def test_sidebar_collapse(self):
@@ -124,10 +133,10 @@ class WebUiTest(unittest.TestCase):
         self.assertNotIn("M" + "use", PAGE)
 
     def test_animated_mascot_logo(self):
-        self.assertEqual(PAGE.count('class="logo-mark mascot"'), 3)
-        for marker in ("m-bob", "m-eye", "m-arm", "m-spark",
-                       "mascot-bob", "mascot-blink", "mascot-wave",
-                       "mascot-spin", "body.working .mascot",
+        self.assertEqual(PAGE.count('class="logo-mark mascot m-bob"'), 2)
+        for marker in ("m-bob", "mascot-float", "mascot-working",
+                       "mascot-wiggle", "body.working .mascot",
+                       "border-radius:50%", "object-fit:cover",
                        "setWorking(true)", "setWorking(false)",
                        "prefers-reduced-motion"):
             self.assertIn(marker, PAGE)
@@ -137,6 +146,23 @@ class WebUiTest(unittest.TestCase):
                        "prefers-reduced-motion", "prefers-color-scheme: dark"):
             self.assertIn(marker, svg)
         self.assertNotIn("gradient", svg)
+
+    def test_mascot_variants_per_task(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("thinking", "browsing", "coding", "success"):
+            for rel in (f"assets/mascot/{name}.png",
+                        f"ui/public/mascot/{name}.png",
+                        f"src/rohost/mascot/{name}.png"):
+                data = (root / rel).read_bytes()
+                self.assertTrue(data.startswith(b"\x89PNG"), rel)
+            self.assertIn(f"/mascot/{name}.png", PAGE)
+        for marker in ("MASCOT_STATES", "paintMascot", "refreshMascot",
+                       "mascotForChip", "setApprovalWaiting",
+                       "mascot-layer", "mascot-badge", "successUntil",
+                       "Date.now()+3000"):
+            self.assertIn(marker, PAGE)
+        self.assertIn('"mascot/*.png"',
+                      (root / "pyproject.toml").read_text())
 
 if __name__ == "__main__":
     unittest.main()

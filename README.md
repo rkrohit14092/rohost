@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Rohost logo" width="96" height="96">
+  <img src="assets/logo.png" alt="Rohost logo" width="128" height="128">
 </p>
 
 # Rohost
@@ -115,7 +115,7 @@ your Rohost home (`~/.rohost` by default), seeded on `rohost init` /
 | File | What it holds |
 |---|---|
 | `SOUL.md` | Personality: warm, opinionated, resourceful, concise, acts instead of just advising. Edit the tone and rules to make Rohost yours. |
-| `IDENTITY.md` | Name, character (the house mascot), vibe. Rename your agent here. |
+| `IDENTITY.md` | Name, character (the mint coder mascot), vibe. Rename your agent here. |
 | `AGENTS.md` | Operating conventions and lessons learned while working for you. |
 | `USER.md` | Who you are and what you care about. |
 | `MEMORY.md` + `memory/` | Curated long-term memory, daily notes, people/groups pages. |
