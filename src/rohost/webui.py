@@ -7,10 +7,14 @@ schedules in the sidebar, approvals stay explicit. Stdlib only.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from . import copilot
 from .log import log, snippet
@@ -131,13 +135,30 @@ nav button.active::before{content:"";position:absolute;left:-16px;top:22%;
 .badge.show{display:grid}
 .badge.alert{background:var(--danger);color:#fff;
   box-shadow:0 6px 14px -4px rgba(220,38,38,.6)}
-.side-foot{margin-top:auto;padding:15px;border-radius:17px;
+.side-foot{margin-top:10px;padding:15px;border-radius:17px;
   background:linear-gradient(150deg,var(--accent-soft),var(--surface2));
   border:1px solid var(--border);font-size:12.5px;color:var(--muted)}
 .side-foot b{color:var(--text);display:block;font-size:13px;margin-bottom:3px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;
   background:var(--ok);margin-right:7px;vertical-align:1px;
   box-shadow:0 0 0 3.5px rgba(22,163,74,.18)}
+.dot.warn{background:#f59e0b;box-shadow:0 0 0 3.5px rgba(245,158,11,.20)}
+.dot.off{background:var(--muted);box-shadow:0 0 0 3.5px var(--surface2)}
+.dot.checking{background:var(--muted);box-shadow:0 0 0 3.5px var(--surface2);
+  animation:blink 1.15s infinite}
+/* Copilot link status pill: always visible (sidebar + header) */
+.link-pill{display:flex;align-items:center;gap:2px;font-size:13px;
+  font-weight:600;color:var(--text);white-space:nowrap}
+.link-pill .link-btn{margin-left:8px;border:1px solid var(--border);
+  background:var(--surface2);color:var(--text);border-radius:999px;
+  padding:3px 12px;font-size:12.5px;font-weight:650;
+  transition:all .22s var(--ease)}
+.link-pill .link-btn:hover{transform:translateY(-1px);
+  border-color:var(--accent);color:var(--accent)}
+#copilot-pill{margin-top:auto;padding:13px 15px;border-radius:17px;
+  background:var(--surface2);border:1px solid var(--border)}
+#copilot-pill .link-btn{margin-left:auto}
+#copilot-pill-header{font-size:13px;color:var(--muted);font-weight:550}
 .icon-btn.listening{color:var(--danger)!important;background:var(--accent-soft)}
 
 /* ---------- main ---------- */
@@ -275,7 +296,7 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
 
 @media(max-width:760px){
   aside{width:70px;flex-basis:70px;padding:18px 11px}
-  .brand .txt,nav button .lbl,.side-foot,.side-label,.chat-list,.new-chat{display:none}
+  .brand .txt,nav button .lbl,.side-foot,.side-label,.chat-list,.new-chat,#copilot-pill{display:none}
   .brand{justify-content:center;padding-bottom:14px}
   nav button{justify-content:center;padding:12px 0}
   nav button.active::before{left:-11px}
@@ -308,6 +329,13 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
     <button type="button" data-view="notifications" onclick="showView(\'notifications\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span><span class="badge" id="b-notifications"></span></button>
     <button type="button" data-view="settings" onclick="showView(\'settings\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="lbl">Settings</span></button>
   </nav>
+  <div class="link-pill" id="copilot-pill" role="status"
+    aria-label="Copilot link status">
+    <span class="dot checking" id="copilot-pill-dot"></span>
+    <span id="copilot-pill-text">Checking Copilot…</span>
+    <button type="button" class="link-btn" id="copilot-pill-link"
+      style="display:none" onclick="showView('settings')">Link</button>
+  </div>
   <div class="side-foot"><b><span class="dot"></span>Runs on this machine</b>
     Brain: Copilot. Memory, files and schedules stay local.
     <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
@@ -318,7 +346,13 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
 
 <main>
   <header><h2 id="view-title">Chat</h2>
-    <span class="status"><span class="dot"></span>Local · Copilot brain</span>
+    <span class="link-pill" id="copilot-pill-header" role="status"
+      aria-label="Copilot link status">
+      <span class="dot checking" id="copilot-pill-header-dot"></span>
+      <span id="copilot-pill-header-text">Checking Copilot…</span>
+      <button type="button" class="link-btn" id="copilot-pill-header-link"
+        style="display:none" onclick="showView('settings')">Link</button>
+    </span>
     <button class="icon-btn" id="theme" style="margin-left:auto"
       title="Toggle light / dark theme" aria-label="Toggle theme">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
@@ -608,16 +642,49 @@ async function refreshFiles(){
       'No files yet. Use the attach button in chat to add one.');
   }catch(e){}
 }
-/* settings: link Copilot */
+/* Copilot link status: sidebar + header pill, kept in sync with Settings */
 let loginTimer=null;
+function renderCopilotPill(state,text,btnLabel,title){
+  [['copilot-pill-dot','copilot-pill-text','copilot-pill-link','copilot-pill'],
+   ['copilot-pill-header-dot','copilot-pill-header-text',
+    'copilot-pill-header-link','copilot-pill-header']].forEach(ids=>{
+    const dot=$(ids[0]),label=$(ids[1]),btn=$(ids[2]),pill=$(ids[3]);
+    if(!dot||!label)return;
+    dot.className='dot '+(state==='linked'?'':state==='not_linked'?'warn':
+      state==='checking'?'checking':'off');
+    label.textContent=text;
+    if(pill)pill.title=title||'';
+    if(btn){btn.style.display=btnLabel?'':'none';
+      if(btnLabel)btn.textContent=btnLabel;}
+  });
+}
 async function copilotStatus(){
   try{const s=await(await fetch('/api/copilot')).json();
-    $('copilot-status').innerHTML=s.installed
-      ? '<span class="dot"></span>'+esc(s.hint)+' If you have not linked yet, use the button below.'
-      : esc(s.hint);
+    if(s.state==='linked'||s.linked){
+      renderCopilotPill('linked','Copilot linked',null,
+        'Copilot is linked on this machine');
+      $('copilot-status').innerHTML='<span class="dot"></span>'+
+        esc(s.hint||'Copilot linked.');
+    }else if(s.installed){
+      renderCopilotPill('not_linked','Copilot not linked','Link',
+        'Copilot is installed but not linked yet');
+      $('copilot-status').innerHTML='<span class="dot warn"></span>'+
+        esc(s.hint||'Copilot is installed but not linked yet.')+
+        ' Use the button below to link it.';
+    }else{
+      renderCopilotPill('not_installed','Copilot not installed','Install',
+        'Install first: npm install -g @github/copilot');
+      $('copilot-status').innerHTML='<span class="dot off"></span>'+
+        esc(s.hint||'Copilot CLI is not installed yet.');
+    }
     $('copilot-install').style.display=s.installed?'none':'block';
     $('copilot-link').disabled=!s.installed;
-  }catch(e){$('copilot-status').textContent='Could not check Copilot status: '+e}
+    $('copilot-link').textContent=s.linked?'Re-link Copilot':'Link Copilot';
+  }catch(e){
+    renderCopilotPill('unknown','Copilot status unknown','Link',
+      'Could not check Copilot status');
+    $('copilot-status').textContent='Could not check Copilot status: '+e;
+  }
 }
 async function pollLogin(){
   try{const s=await(await fetch('/api/copilot/login')).json();
@@ -635,6 +702,7 @@ $('copilot-link').onclick=async()=>{
 };
 $('copilot-refresh').onclick=copilotStatus;
 try{copilotStatus()}catch(e){console.error(e)}
+setInterval(()=>{try{copilotStatus()}catch(e){}},15000);
 /* settings: working folder */
 async function loadSettings(){
   try{const s=await(await fetch('/api/settings')).json();
@@ -664,11 +732,120 @@ setInterval(()=>{refresh();refreshFiles()},15000);q.focus();
 _login = {"running": False, "output": []}
 
 
+_last_copilot_state: str | None = None
+_gh_auth_cache: tuple[float, bool] = (0.0, False)
+
+
+def _copilot_config_account() -> str | None:
+    """Account recorded by a completed Copilot sign-in, if any.
+
+    Copilot keeps its token in the OS keychain (or, without a keychain,
+    plaintext in the same file), but records who signed in as
+    ``loggedInUsers`` / ``lastLoggedInUser`` in
+    ``$COPILOT_HOME/config.json`` (default ``~/.copilot/config.json``,
+    JSON with ``//`` comments). Only the account name is read here —
+    never any token value.
+    """
+    home = os.environ.get("COPILOT_HOME")
+    config = (Path(home).expanduser() if home
+              else Path.home() / ".copilot") / "config.json"
+    try:
+        raw = config.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    # Strip // and /* */ comments outside strings so json can parse it.
+    stripped = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/',
+                      lambda m: m.group(0) if m.group(0).startswith('"')
+                      else "", raw, flags=re.S)
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        last = data.get("lastLoggedInUser") or data.get("last_logged_in_user")
+        if isinstance(last, dict) and last.get("login"):
+            return str(last["login"])
+        users = data.get("loggedInUsers") or data.get("logged_in_users")
+        if isinstance(users, list):
+            for user in users:
+                if isinstance(user, dict) and user.get("login"):
+                    return str(user["login"])
+            if users:
+                return ""
+        # Plaintext-token fallback (no keychain): a token field present
+        # means a sign-in completed; its value is never read out.
+        if any(isinstance(data.get(k), str) and data[k]
+               for k in ("token", "oauthToken", "accessToken")):
+            return ""
+        return None
+    # Unparseable config: fall back to looking for the sign-in record.
+    match = re.search(r'"loggedInUsers"\s*:\s*\[\s*\{[^}]*?"login"\s*:\s*'
+                      r'"([^"]+)"', raw, re.S)
+    return match.group(1) if match else None
+
+
+def _gh_auth_linked() -> bool:
+    """Copilot falls back to a `gh` sign-in; check it (cached 60s).
+
+    Only the exit code is used — output is captured and discarded, so
+    no token ever reaches a log or the UI.
+    """
+    global _gh_auth_cache
+    now = time.monotonic()
+    if now - _gh_auth_cache[0] < 60:
+        return _gh_auth_cache[1]
+    linked = False
+    if shutil.which("gh"):
+        try:
+            linked = subprocess.run(
+                ["gh", "auth", "status"], capture_output=True,
+                timeout=3).returncode == 0
+        except Exception:  # noqa: BLE001 — a failed probe means "unknown"
+            linked = False
+    _gh_auth_cache = (now, linked)
+    return linked
+
+
 def copilot_status() -> dict:
+    """Is Copilot installed, and is the link up?
+
+    Linked means one of the sign-ins Copilot itself would use is
+    present: a token environment variable, a completed `copilot login`
+    recorded in its config, or a `gh` sign-in it falls back to. This
+    cannot prove the token is still valid or licensed — only a real
+    Copilot run proves that.
+    """
+    global _last_copilot_state
     installed = shutil.which("copilot") is not None
-    return {"installed": installed,
-            "hint": "Copilot CLI found on this machine." if installed else
-                    "Copilot CLI is not installed yet."}
+    linked, account, source = False, None, None
+    if installed:
+        if any(os.environ.get(name) for name in
+               ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")):
+            linked, source = True, "token environment variable"
+        else:
+            account = _copilot_config_account()
+            if account is not None:
+                linked, source = True, "copilot login"
+            elif _gh_auth_linked():
+                linked, source = True, "gh sign-in"
+    state = ("linked" if linked else
+             "not_linked" if installed else "not_installed")
+    if state != _last_copilot_state:
+        detail = {"linked": "Copilot linked"
+                  + (f" as {account}" if account else "")
+                  + (f" ({source})" if source else ""),
+                  "not_linked": "Copilot installed but not linked",
+                  "not_installed": "Copilot not installed"}[state]
+        log("copilot", "status: " + detail)
+        _last_copilot_state = state
+    if linked:
+        hint = "Copilot linked" + (f" as {account}" if account else "") + "."
+    elif installed:
+        hint = "Copilot CLI found on this machine, but not linked yet."
+    else:
+        hint = "Copilot CLI is not installed yet."
+    return {"installed": installed, "linked": linked, "state": state,
+            "account": account or None, "source": source, "hint": hint}
 
 
 def start_copilot_login() -> dict:

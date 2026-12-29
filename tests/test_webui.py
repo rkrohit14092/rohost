@@ -1,8 +1,10 @@
-import os, tempfile, unittest
+import json, os, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 os.environ["ROHOST_HOME"] = tempfile.mkdtemp()
 from rohost.store import Store
-from rohost.webui import PAGE, state_payload
+from rohost import webui
+from rohost.webui import PAGE, copilot_status, state_payload
 
 class WebUiTest(unittest.TestCase):
     def test_page_and_state(self):
@@ -16,6 +18,49 @@ class WebUiTest(unittest.TestCase):
         store.goal_add("Switch jobs")
         payload = state_payload(store)
         self.assertEqual(payload["goals"][0]["title"], "Switch jobs")
+
+    def test_copilot_link_pill(self):
+        # always-visible pill in sidebar and header, polled every 15s
+        for marker in ('id="copilot-pill"', 'id="copilot-pill-header"',
+                       "Copilot linked", "Copilot not linked",
+                       "Copilot not installed",
+                       "setInterval(()=>{try{copilotStatus()}"):
+            self.assertIn(marker, PAGE)
+        self.assertNotIn("GitHub " + "Copilot", PAGE)
+        self.assertNotIn("M" + "use", PAGE)
+
+    def _status(self, which, env=None, config=None):
+        home = Path(tempfile.mkdtemp())
+        if config is not None:
+            (home / "config.json").write_text(config)
+        clean = {k: v for k, v in os.environ.items()
+                 if k not in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN",
+                              "GITHUB_TOKEN")}
+        clean["COPILOT_HOME"] = str(home)
+        clean.update(env or {})
+        webui._last_copilot_state = None
+        webui._gh_auth_cache = (0.0, False)
+        with mock.patch.dict(os.environ, clean, clear=True), \
+                mock.patch.object(webui.shutil, "which", which):
+            return copilot_status()
+
+    def test_copilot_status_states(self):
+        only_copilot = lambda name: "/bin/copilot" if name == "copilot" else None
+        s = self._status(lambda name: None)
+        self.assertEqual((s["state"], s["linked"]), ("not_installed", False))
+        s = self._status(only_copilot)
+        self.assertEqual((s["state"], s["linked"]), ("not_linked", False))
+        # completed `copilot login` recorded in JSONC config
+        s = self._status(only_copilot, config=(
+            '// Copilot config\n{"loggedInUsers": '
+            '[{"host": "github.com", "login": "someone"}], '
+            '"lastLoggedInUser": {"host": "github.com", '
+            '"login": "someone"}}'))
+        self.assertEqual((s["state"], s["account"]), ("linked", "someone"))
+        # token environment variable counts as linked, value never exposed
+        s = self._status(only_copilot, env={"COPILOT_GITHUB_TOKEN": "secret"})
+        self.assertEqual(s["state"], "linked")
+        self.assertNotIn("secret", json.dumps(s))
 
 if __name__ == "__main__":
     unittest.main()
