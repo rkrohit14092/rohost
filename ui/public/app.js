@@ -147,7 +147,10 @@ async function refreshState() {
   items($('list-approvals'), lastApprovals, (a) =>
     '<div class="item"><div class="t">'
     + esc((a.payload && a.payload.action) || a.action) + '</div><div class="d">'
-    + esc(JSON.stringify(a.payload, null, 1)) + '</div>'
+    + esc((a.payload && a.payload.description)
+        || JSON.stringify(Object.fromEntries(Object.entries(
+          a.payload || {}).filter(([k]) => !k.startsWith('_'))),
+          null, 1)) + '</div>'
     + '<div class="row"><button class="btn primary" data-approve="' + a.id
     + '">Approve</button><button class="btn danger" data-deny="' + a.id
     + '">Deny</button></div></div>',
@@ -464,23 +467,31 @@ function addMsg(role, text, opts = {}) {
 /* activity chips: small live "what Rohost is doing" pills */
 const CHIP_RULES = [
   [/browser_open|browser_act|▶[^\n]*browser|tool call[^\n]*browser/i, 'Opening browser'],
-  [/test|pytest|unittest/i, 'Running tests'],
-  [/file|read|view|edit|write|creat/i, 'Working on files'],
-  [/shell|command|bash|run(ning)? `/i, 'Running command'],
-  [/memory|remember|recall|goal/i, 'Checking memory'],
+  [/waiting for your approval|approval|permission/i, 'Waiting for your approval'],
+  [/test|pytest|unittest|smoke/i, 'Running tests'],
+  [/▶\s*(view|read|cat|open_file)/i, 'Reading files'],
+  [/▶\s*(edit|write|create|apply_patch|str_replace)/i, 'Working on files'],
+  [/file|folder|document/i, 'Working on files'],
+  [/▶\s*(shell|bash|run|exec)|shell|command|running `/i, 'Running command'],
+  [/memory_remember|remember/i, 'Saving to memory'],
+  [/memory|recall|goal/i, 'Checking memory'],
   [/schedul|remind/i, 'Scheduling'],
   [/search|research|look(ing)? up/i, 'Researching'],
-  [/check|verif|inspect/i, 'Checking'],
-  [/think|plan|reason/i, 'Thinking'],
-  [/approval|permission/i, 'Waiting for your approval'],
+  [/check|verif|inspect|review/i, 'Checking'],
   [/upload|saving file/i, 'Saving file'],
+  [/think|plan:|reason|starting copilot/i, 'Thinking'],
 ];
+/* Chips are human labels only. Internal/raw activity (model.call_start,
+   assistant.idle, JSON payloads, "Done (exit 0)", tool result lines)
+   stays inside the collapsible thinking area and never becomes a chip. */
+const CHIP_HIDE = /^(model\.|assistant\.|session\.|tool\.|result\b|done\b|finished\b|✓|✗|▶?\s*\{|\s{2,})/i;
 function chipLabel(activity) {
+  const text = String(activity || '').trim();
+  if (!text || CHIP_HIDE.test(text)) return null;
   for (const [re, label] of CHIP_RULES) {
-    if (re.test(activity)) return label;
+    if (re.test(text)) return label;
   }
-  const short = activity.trim().replace(/\s+/g, ' ');
-  return short.length > 42 ? short.slice(0, 42) + '…' : short || 'Working';
+  return null;  // raw/JSON/unknown activity: thinking area only
 }
 
 let sending = false;
@@ -517,6 +528,7 @@ async function submitText(text) {
   const chips = [];
   function addChip(activity) {
     const label = chipLabel(activity);
+    if (!label) return;
     const last = chips[chips.length - 1];
     if (last && last.label === label && !last.done) return;
     if (last && !last.done) finishChip(last);
@@ -801,6 +813,19 @@ async function loadSettings() {
     b.onclick = async () => {
       try { await post('/api/signins/delete',
         {site: b.dataset.signinDel}); } catch (e) { /* reload shows truth */ }
+      loadSettings();
+    };
+  });
+  items($('folders-list'), s.approved_folders, (f) =>
+    '<div class="item"><div class="t path">' + esc(f) + '</div>'
+    + '<div class="row"><button class="btn danger" data-folder-revoke="'
+    + esc(f) + '">Revoke</button></div></div>',
+    'No approved folders yet. Mention a folder like D:\\test in '
+    + 'chat and Rohost will ask before accessing it.');
+  document.querySelectorAll('[data-folder-revoke]').forEach((b) => {
+    b.onclick = async () => {
+      try { await post('/api/folders/revoke',
+        {path: b.dataset.folderRevoke}); } catch (e) { /* reload */ }
       loadSettings();
     };
   });

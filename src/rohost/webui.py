@@ -711,6 +711,12 @@ a:focus-visible,select:focus-visible{
         keychain — never in Rohost files, chat, or logs.</div>
       <div id="signins-list"><div class="d">Loading…</div></div>
     </div>
+    <div class="card"><div class="t">Approved folders</div>
+      <div class="d">Folders Rohost may read and write in without
+        asking again. Mention a new folder in chat and Rohost will
+        ask for approval first.</div>
+      <div id="folders-list"><div class="d">Loading…</div></div>
+    </div>
     <div class="card"><div class="t">About Rohost</div>
       <div class="d">Open-source personal agent. Brain: Copilot.
         Body, memory and files: this machine.</div>
@@ -1094,22 +1100,31 @@ const CHIP_ICONS={
   goal:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   upload:'<path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>'};
 function chipFor(text){
-  const t=String(text||'').toLowerCase();
+  const t=String(text||'').trim();
+  /* Human labels only: internal/raw events (model.call_start,
+     assistant.idle, JSON, Done (exit 0), tool results) stay in the
+     thinking area, never chips. */
+  if(!t||/^(model\.|assistant\.|session\.|tool\.|result\b|done\b|finished\b|✓|✗)/i.test(t))
+    return null;
+  const low=t.toLowerCase();
   const rules=[
     [/browser_open|browser_act|▶[^\\n]*browser/,'browser','Opening browser'],
-    [/test|pytest|unittest|verif|smoke/,'test','Running tests'],
     [/approv|permission/,'shield','Waiting for your approval'],
+    [/test|pytest|unittest|smoke/,'test','Running tests'],
+    [/▶\\s*(view|read|cat)/,'file','Reading files'],
+    [/▶\\s*(edit|write|create|apply_patch)/,'file','Working on files'],
     [/upload|attach|saving (the )?file/,'upload','Saving file'],
-    [/remember|memory|recall/,'memory','Checking memory'],
-    [/schedul|remind|daily|every \d/,'clock','Scheduling'],
+    [/remember/,'memory','Saving to memory'],
+    [/memory|recall/,'memory','Checking memory'],
+    [/schedul|remind/,'clock','Scheduling'],
     [/goal/,'goal','Checking goals'],
-    [/search|check|look|find|inspect|review|read/,'search','Checking'],
-    [/file|write|edit|creat|save|folder|document/,'file','Working on files'],
-    [/run|command|shell|terminal|execut|install|build|deploy/,'run','Running command'],
-    [/start|think|work|local model|linked/,'think','Thinking']];
-  for(const [re,icon,label] of rules)if(re.test(t))return{icon,label};
-  const clean=String(text||'Working').replace(/\s+/g,' ').trim();
-  return{icon:'think',label:clean.length>42?clean.slice(0,41)+'…':clean};
+    [/search|research|look(ing)? up/,'search','Researching'],
+    [/check|verif|inspect|review/,'search','Checking'],
+    [/file|folder|document/,'file','Working on files'],
+    [/▶\\s*(shell|bash|run|exec)|shell|command/,'run','Running command'],
+    [/think|plan:|reason|starting copilot/,'think','Thinking']];
+  for(const [re,icon,label] of rules)if(re.test(low))return{icon,label};
+  return null;
 }
 function makeChip(icon,label,done){
   const c=document.createElement('span');
@@ -1135,6 +1150,7 @@ function addActivityChip(text,done){
   const row=document.createElement('div');row.className='chip-row';
   const wrap=document.createElement('div');wrap.className='activity-chips';
   const c=chipFor(text);
+  if(!c)return wrap;
   wrap.appendChild(makeChip(c.icon,c.label,!!done));
   row.appendChild(wrap);thread.appendChild(row);scroll();
   return wrap;
@@ -1164,7 +1180,7 @@ function addStreamingMsg(){
     activity(text){
       const c=chipFor(text);
       const last=chips.lastElementChild;
-      if(!last||last.dataset.label!==c.label){
+      if(c&&(!last||last.dataset.label!==c.label)){
         finishChips(chips);
         chips.appendChild(makeChip(c.icon,c.label));
         /* activity is now a full live log: keep only recent chips,
@@ -1547,6 +1563,18 @@ async function loadSettings(){
       '<div class="skill-row"><span class="skill-name">'+esc(k.name)+
       '</span><span class="skill-desc">'+esc(k.description)+
       '</span></div>').join('')||'<div class="d">No skills found.</div>';
+    const fl=$('folders-list');
+    if(fl){fl.innerHTML=(s.approved_folders||[]).map(f=>
+      '<div class="skill-row"><span class="skill-name">'+esc(f)+
+      '</span><span class="skill-desc"><button class="btn deny" '+
+      'data-folder-revoke="'+esc(f)+'" style="color:var(--text)">'+
+      'Revoke</button></span></div>').join('')||
+      '<div class="d">No approved folders yet.</div>';
+      fl.querySelectorAll('[data-folder-revoke]').forEach(b=>{
+        b.onclick=async()=>{try{await fetch('/api/folders/revoke',
+          {method:'POST',headers:{'Content-Type':'application/json'},
+           body:JSON.stringify({path:b.dataset.folderRevoke})})}catch(e){}
+          loadSettings()};});}
     const sg=$('signins-list');
     if(sg){const v=s.vault||{};
       $('signins-note').textContent=v.available?
@@ -1878,6 +1906,14 @@ def _vault_info() -> dict:
         return {"available": False, "store": "OS keychain"}
 
 
+def _approved_folders() -> list:
+    try:
+        from .folders import approved_folders
+        return approved_folders()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def settings_payload() -> dict:
     from .config import get
     from .layout import init_layout
@@ -1895,6 +1931,7 @@ def settings_payload() -> dict:
             "effort": copilot.effort_setting(),
             "browser": _browser_readiness(),
             "signins": _saved_signins(),
+            "approved_folders": _approved_folders(),
             "vault": _vault_info()}
 
 
@@ -1952,6 +1989,64 @@ CLEAN_ERROR = ("Something went wrong while Copilot was working on that. "
                "happening, check Settings: is Copilot linked?")
 
 
+
+def _folder_approval_events(store: Store, text: str):
+    """Approval cards for folders mentioned in the request.
+
+    Copilot headless cannot answer its own directory-permission
+    prompt, so a mentioned folder (e.g. D:\\test) is approved here
+    first, remembered, and passed via --add-dir. Yields activity
+    events; returns (add_dirs, denied_paths) via StopIteration value
+    — callers use `yield from`.
+    """
+    from .folders import (approve_folder, default_add_dirs,
+                          unapproved_paths)
+    denied = []
+    for path in unapproved_paths(text):
+        aid = store.approval_add(
+            f"Allow Rohost to read and write files in {path}?",
+            {"kind": "folder_access", "path": path,
+             "description": ("Rohost will work in this folder and "
+                             "remember your approval. Revoke any "
+                             "time in Settings → Approved folders."),
+             "_waiting": True})
+        try:
+            from .notify import notify
+            notify(store, "Rohost needs your permission",
+                   f"Approve folder access in the Rohost UI: {path}")
+        except Exception:  # noqa: BLE001 — card exists even if ping fails
+            pass
+        yield {"type": "activity",
+               "text": f"Waiting for your approval to access {path}"}
+        try:
+            wait = max(1.0, float(os.environ.get(
+                "ROHOST_APPROVAL_TIMEOUT", "600")))
+        except ValueError:
+            wait = 600.0
+        deadline = time.monotonic() + wait
+        decision = None
+        while time.monotonic() < deadline:
+            status = store.approval_status(aid)
+            if status in ("approved", "denied"):
+                decision = status
+                break
+            if status is None:
+                break
+            time.sleep(0.5)
+        if decision == "approved":
+            store.approval_claim(aid)
+            approve_folder(path)
+            store.approval_finish(aid, ok=True)
+            yield {"type": "activity",
+                   "text": f"Folder approved: {path}"}
+        else:
+            if decision is None:
+                store.approval_expire(aid)
+            denied.append(path)
+            yield {"type": "activity",
+                   "text": f"Folder access not approved: {path}"}
+    return default_add_dirs(), denied
+
 def _reply_events(store: Store, text: str, conversation_id=None):
     """Yield activity/chunk events, ending with a done event whose text
     is the authoritative full reply. Never raises: errors become the
@@ -1982,6 +2077,14 @@ def _reply_events(store: Store, text: str, conversation_id=None):
         (store.recall(limit=12), store.goal_list())
     session_id = store.conversation_session(conversation_id) \
         if conversation_id is not None else None
+    run_text, add_dirs = text, None
+    if not simple and brain() != "local":
+        add_dirs, denied = yield from _folder_approval_events(store, text)
+        if denied:
+            run_text = (text + "\n\n[Folder access was not approved "
+                        "for: " + ", ".join(denied) + ". Do not try to "
+                        "access those folders; explain that Rohost "
+                        "needs the user's folder approval in the UI.]")
     try:
         if brain() == "local":
             yield {"type": "activity", "text": "Starting local model…"}
@@ -1993,8 +2096,9 @@ def _reply_events(store: Store, text: str, conversation_id=None):
         done = None
         partial: list[str] = []
         try:
-            for event in copilot.run_stream(text, memories, goals,
-                                            session_id=session_id):
+            for event in copilot.run_stream(run_text, memories, goals,
+                                            session_id=session_id,
+                                            add_dirs=add_dirs):
                 if event["type"] == "done":
                     done = event
                     if conversation_id is not None and \
@@ -2025,8 +2129,9 @@ def _reply_events(store: Store, text: str, conversation_id=None):
                         f"falling back to non-stream run")
             yield {"type": "activity",
                    "text": "Streaming unavailable — retrying…"}
-            code, out = copilot.run(text, memories, goals,
-                                    session_id=session_id)
+            code, out = copilot.run(run_text, memories, goals,
+                                    session_id=session_id,
+                                    add_dirs=add_dirs)
             if out:
                 yield {"type": "chunk", "text": out}
             done = {"code": code, "text": out}
@@ -2414,6 +2519,13 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                 site = str(data.get("site", ""))
                 deleted = delete_signin(site) if site else False
                 self._json({"ok": deleted, "signins": saved_signins()})
+            elif path == "/api/folders/revoke":
+                from .folders import revoke_folder
+                folder = str(data.get("path", ""))
+                folders = revoke_folder(folder) if folder else \
+                    _approved_folders()
+                self._json({"ok": bool(folder),
+                            "approved_folders": folders})
             elif path == "/api/remember":
                 store.remember(data.get("text", ""))
                 log("memory", f"remembered "

@@ -26,7 +26,17 @@ def cmd_ask(store, args) -> int:
     else:
         if getattr(args, "fleet", False):
             import os; os.environ["ROHOST_FLEET"] = "1"
-        code, out = copilot.run(" ".join(args.request), memories, goals,
+        request = " ".join(args.request)
+        # Mentioned folders need approval before --add-dir (same
+        # rule as the UI approval card; here the terminal asks).
+        if not args.dry_run and sys.stdin.isatty():
+            from .folders import approve_folder, unapproved_paths
+            for path in unapproved_paths(request):
+                answer = input(
+                    f"Allow Rohost to read/write in {path}? [y/N] ")
+                if answer.strip().lower() in ("y", "yes"):
+                    approve_folder(path)
+        code, out = copilot.run(request, memories, goals,
                                 dry_run=args.dry_run)
     print(out)
     return code

@@ -42,6 +42,9 @@ Rules:
   FIRST action MUST be `browser_open` (Google search, then best
   result); never from memory; on error report exact fix commands.
 - Bounded choice? End with `[[options: A | B]]` (2-4 replies).
+- "Folders you may access" are pre-approved (--add-dir): work
+  there directly; never ask to rerun interactively for permission.
+  Denied elsewhere? Name the exact path so Rohost can ask approval.
 """
 
 
@@ -94,7 +97,7 @@ def _persona_context() -> str:
 # essentials are injected. Simple chat gets a leaner slice than real work.
 MAX_MEMORIES = 12
 MAX_MEMORY_CHARS = 240
-MAX_MEMORY_SECTION = 2500
+MAX_MEMORY_SECTION = 2300
 MAX_GOALS = 8
 MAX_GOAL_DETAIL_CHARS = 160
 MAX_ROLE_CHARS = 1500
@@ -103,6 +106,8 @@ _ACTION_WORDS = (
     "plan", "file", "code", "remember", "goal", "schedule", "email",
     "search", "create", "fix", "write", "send", "book", "check", "build",
     "run", "open", "delete", "update", "review", "research", "remind",
+    "upgrade", "install", "migrate", "refactor", "debug", "deploy",
+    "test", "gradle", "folder", "directory", "project", "repo",
 )
 
 
@@ -110,7 +115,17 @@ def is_simple_chat(request: str) -> bool:
     """Short, non-action chat: answer it on the fast path — minimal
     prompt, no memory/goals/role dump, no custom agent, no MCP."""
     text = (request or "").strip().lower()
-    return len(text) <= 120 and not any(w in text for w in _ACTION_WORDS)
+    if len(text) > 120 or any(w in text for w in _ACTION_WORDS):
+        return False
+    # A mentioned folder path is work, never small talk: it needs
+    # tools + --add-dir approval ("do gradle upgrade in D:\\test").
+    try:
+        from .folders import detect_paths
+        if detect_paths(request or ""):
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    return True
 
 
 _is_simple_chat = is_simple_chat
@@ -204,6 +219,15 @@ def build_prompt(request: str, memories: list[dict], goals: list[dict]) -> str:
         goal_lines.append(line)
     if goal_lines:
         parts.append("## Active goals\n" + "\n".join(goal_lines))
+    try:
+        from .folders import approved_folders
+        from .store import home
+        dirs = [str(home()), *approved_folders()]
+    except Exception:  # noqa: BLE001 — never block a reply on this
+        dirs = []
+    if dirs:
+        parts.append("## Folders you may access (pre-approved)\n"
+                     + "\n".join(f"- {d}" for d in dirs))
     parts.append(f"## User request\n{request}")
     return "\n\n".join(parts)
 
@@ -217,7 +241,8 @@ def build_command(prompt: str, agent: str = "rohost",
                   simple: bool = False,
                   stream: bool = False,
                   register_mcp: bool = True,
-                  minimal: bool = False) -> list[str]:
+                  minimal: bool = False,
+                  add_dirs: list[str] | None = None) -> list[str]:
     # Non-streaming keeps -s (silent: reply only, clean to capture).
     # Streaming must NOT use -s: it suppresses every tool/activity line,
     # leaving the UI blind until the end. Instead ask for the JSONL
@@ -256,6 +281,19 @@ def build_command(prompt: str, agent: str = "rohost",
         if allow is None:
             from .connectors import mcp_allow_tools
             allow = DEFAULT_ALLOW + mcp_allow_tools()
+        # Filesystem access: headless Copilot cannot answer its own
+        # directory-permission prompt, so pre-approve the Rohost
+        # home/working folder + user-approved folders with --add-dir
+        # (the write tool is already in the allow-list). Without
+        # this, work in e.g. D:\\test dies with "this session can't
+        # approve the required filesystem permission".
+        if add_dirs is None:
+            try:
+                from .folders import default_add_dirs
+                add_dirs = default_add_dirs()
+            except Exception:  # noqa: BLE001
+                add_dirs = []
+        cmd += [f"--add-dir={d}" for d in add_dirs if d]
         deny = DEFAULT_DENY if deny is None else deny
         if allow:
             cmd.append("--allow-tool=" + ",".join(allow))
@@ -325,6 +363,7 @@ INSTALL_HINT = (
 _RETRYABLE = ("session", "resume", "--session-id", "--model", "--effort",
               "--additional-mcp-config", "additional-mcp-config",
               "--allow-tool", "--deny-tool", "--disable-mcp-server",
+              "--add-dir",
               "invalid rule", "rule format", "invalid --",
               "unknown option", "unknown argument", "invalid argument",
               "unrecognized", "no such model", "not a valid")
@@ -374,10 +413,12 @@ def _stage_kwargs(stage: int) -> dict:
 
 def run(request: str, memories: list[dict], goals: list[dict],
         dry_run: bool = False, timeout: int = 1800,
-        session_id: str | None = None) -> tuple[int, str]:
+        session_id: str | None = None,
+        add_dirs: list[str] | None = None) -> tuple[int, str]:
     simple = is_simple_chat(request)
     prompt = build_prompt(request, memories, goals)
-    cmd = build_command(prompt, session_id=session_id, simple=simple)
+    cmd = build_command(prompt, session_id=session_id, simple=simple,
+                        add_dirs=add_dirs)
     if dry_run:
         log("copilot", "dry run — command not executed")
         return 0, "DRY RUN — would execute:\n" + " ".join(
@@ -387,7 +428,8 @@ def run(request: str, memories: list[dict], goals: list[dict],
         return 127, INSTALL_HINT
     for stage in (0, 1, 2):
         if stage:
-            kwargs = {"session_id": session_id, "simple": simple}
+            kwargs = {"session_id": session_id, "simple": simple,
+                      "add_dirs": add_dirs}
             kwargs.update(_stage_kwargs(stage))
             cmd = build_command(prompt, **kwargs)
         log("copilot", f"run started (prompt {len(prompt)} chars, "
@@ -680,13 +722,15 @@ class _EventParser:
             files = changes.get("filesModified") or []
             suffix = (f" — changed: {', '.join(map(str, files))}"
                       if files else "")
-            return self._activity(
-                f"Done (exit {self.result_code}){suffix}"
-                if self.result_code is not None else "Done")
+            return self._activity(f"Finished{suffix}")
         if kind in ("assistant.turn_end", "session.idle",
                     "session.shutdown", "assistant.message_start",
-                    "assistant.streaming_delta"):
+                    "assistant.streaming_delta", "assistant.idle",
+                    "model.call_final_result", "session.usage",
+                    "usage", "assistant.usage"):
             return self._flush_reasoning()
+        if kind in ("model.call_start", "assistant.model_call_start"):
+            return self._activity("Thinking…")
         # Everything else (sub-agent events, usage, unknown types):
         # show it raw rather than hiding it.
         detail = _compact({k: v for k, v in merged.items()
@@ -740,7 +784,8 @@ class _EventParser:
 
 
 def run_stream(request: str, memories: list[dict], goals: list[dict],
-               timeout: int = 1800, session_id: str | None = None):
+               timeout: int = 1800, session_id: str | None = None,
+               add_dirs: list[str] | None = None):
     """Stream a reply, resuming the conversation's Copilot session.
 
     If launch flags are rejected before any answer text arrives —
@@ -752,7 +797,7 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
     """
     yielded_chunk = False
     for stage in (0, 1, 2):
-        kwargs = {"session_id": session_id}
+        kwargs = {"session_id": session_id, "add_dirs": add_dirs}
         if stage:
             stage_kwargs = _stage_kwargs(stage)
             if "simple" in stage_kwargs:
@@ -770,6 +815,8 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
         except Exception as e:  # noqa: BLE001
             if yielded_chunk or stage == 2 or not _retryable(str(e)):
                 raise
+            if "--add-dir" in str(e):
+                add_dirs = []  # CLI rejects it; don't retry with it
             log("copilot", f"stream rejected on launch flags ({e}); "
                            f"retrying stage {stage + 1} with fewer flags")
             yield {"type": "activity",
@@ -783,7 +830,8 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
                      register_mcp: bool = True,
                      allow: list[str] | None = None,
                      minimal: bool = False,
-                     simple_override: bool | None = None):
+                     simple_override: bool | None = None,
+                     add_dirs: list[str] | None = None):
     """Run Copilot, yielding everything it does as it happens.
 
     Streaming runs use Copilot's JSONL event stream (no -s silent
@@ -806,7 +854,7 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
     cmd = build_command(prompt, stream=True, session_id=session_id,
                         simple=simple, model=model, effort=effort,
                         register_mcp=register_mcp, allow=allow,
-                        minimal=minimal)
+                        minimal=minimal, add_dirs=add_dirs)
     if not copilot_available():
         log("copilot", "run skipped — Copilot CLI not installed/linked")
         yield {"type": "done", "code": 127, "text": INSTALL_HINT,
