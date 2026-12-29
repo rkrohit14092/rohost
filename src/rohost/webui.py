@@ -508,6 +508,31 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
       <pre id="copilot-output" style="display:none;background:var(--surface2);padding:12px;border-radius:10px;white-space:pre-wrap;word-break:break-word;margin-top:14px;font-size:13px"></pre>
       <p class="meta">Linking opens GitHub's device sign-in. Rohost never sees your password — you approve on GitHub, and the sign-in stays on this machine.</p>
     </div>
+    <div class="card"><div class="t">Speed</div>
+      <div class="d">Model and reasoning effort for replies. Auto + Low
+        is the fast default; raise effort for harder work.</div>
+      <div class="field">
+        <select id="model-select" aria-label="Model">
+          <option value="auto">Auto — fast routing (recommended)</option>
+          <option value="default">Copilot default</option>
+          <option value="claude-haiku-4.5">Claude Haiku 4.5 — small &amp; fast</option>
+        </select>
+        <input id="model-custom" type="text" autocomplete="off"
+          spellcheck="false" placeholder="Custom model id (optional)"
+          aria-label="Custom model id"></div>
+      <div class="field">
+        <select id="effort-select" aria-label="Reasoning effort">
+          <option value="low">Effort: Low — fastest</option>
+          <option value="medium">Effort: Medium</option>
+          <option value="high">Effort: High</option>
+          <option value="xhigh">Effort: Extra high</option>
+          <option value="max">Effort: Max — slowest, deepest</option>
+          <option value="default">Effort: Copilot default</option>
+        </select>
+        <button class="btn approve" id="model-save">Save</button></div>
+      <p class="meta" id="model-note">Saved on this machine and used
+        from your next message.</p>
+    </div>
     <div class="card"><div class="t">Working folder</div>
       <div class="d">Where Rohost keeps its memory, files, goals and
         workspace on this machine. Change it to any folder or drive you like —
@@ -1129,8 +1154,26 @@ async function loadSettings(){
   try{const s=await(await fetch('/api/settings')).json();
     $('home-current').textContent=s.home;
     $('home-path').value=s.home;
+    const known=['auto','default','claude-haiku-4.5'];
+    if(known.includes(s.model)){$('model-select').value=s.model;
+      $('model-custom').value='';}
+    else{$('model-select').value='auto';
+      $('model-custom').value=s.model||'';}
+    if(s.effort)$('effort-select').value=s.effort;
   }catch(e){$('home-current').textContent='Could not load settings: '+e}
 }
+$('model-save').onclick=async()=>{
+  const model=$('model-custom').value.trim()||$('model-select').value;
+  $('model-save').disabled=true;
+  try{const r=await(await fetch('/api/settings/model',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({model,effort:$('effort-select').value})})).json();
+    $('model-note').textContent=r.error?('Could not save: '+r.error):
+      ('Saved — model '+r.model+', effort '+r.effort+
+       '. Used from your next message.');
+  }catch(e){$('model-note').textContent='Could not save: '+e}
+  $('model-save').disabled=false;
+};
 $('home-save').onclick=async()=>{
   const path=$('home-path').value.trim();
   if(!path){$('home-note').textContent='Enter a folder path first.';return}
@@ -1395,7 +1438,24 @@ def settings_payload() -> dict:
     return {"home": str(home()),
             "daily_run_cap": get("daily_run_cap", "50"),
             "quiet_hours": get("quiet_hours", "22-7"),
-            "role": get("role", "")}
+            "role": get("role", ""),
+            "model": copilot.model_setting(),
+            "effort": copilot.effort_setting()}
+
+
+def set_model_settings(model: str, effort: str) -> dict:
+    """Persist the Speed settings (model + reasoning effort)."""
+    from .config import set_value
+    model = (model or "").strip()[:80]
+    effort = (effort or "").strip().lower()
+    if effort and effort != "default" and effort not in copilot.EFFORTS:
+        return {"error": f"effort must be one of {', '.join(copilot.EFFORTS)}"}
+    set_value("model", model or "default")
+    set_value("effort", effort or "default")
+    log("settings", f"model={model or 'default'} "
+                    f"effort={effort or 'default'}")
+    return {"model": copilot.model_setting(),
+            "effort": copilot.effort_setting()}
 
 
 def set_home(path: str) -> dict:
@@ -1432,7 +1492,7 @@ CLEAN_ERROR = ("Something went wrong while Copilot was working on that. "
                "happening, check Settings: is Copilot linked?")
 
 
-def _reply_events(store: Store, text: str):
+def _reply_events(store: Store, text: str, conversation_id=None):
     """Yield activity/chunk events, ending with a done event whose text
     is the authoritative full reply. Never raises: errors become the
     reply, so they are shown and saved like any other answer."""
@@ -1455,7 +1515,13 @@ def _reply_events(store: Store, text: str):
         yield {"type": "chunk", "text": reply}
         yield {"type": "done", "code": 127, "text": reply}
         return
-    memories, goals = store.recall(limit=12), store.goal_list()
+    simple = copilot.is_simple_chat(text)
+    # Simple chat: no memory/goal dump, no agent/MCP load (handled in
+    # copilot.build_command) — just the resumed session + the message.
+    memories, goals = ([], []) if simple else \
+        (store.recall(limit=12), store.goal_list())
+    session_id = store.conversation_session(conversation_id) \
+        if conversation_id is not None else None
     try:
         if brain() == "local":
             yield {"type": "activity", "text": "Starting local model…"}
@@ -1467,9 +1533,14 @@ def _reply_events(store: Store, text: str):
         done = None
         partial: list[str] = []
         try:
-            for event in copilot.run_stream(text, memories, goals):
+            for event in copilot.run_stream(text, memories, goals,
+                                            session_id=session_id):
                 if event["type"] == "done":
                     done = event
+                    if conversation_id is not None and \
+                            event.get("session_id"):
+                        store.conversation_set_session(
+                            conversation_id, event["session_id"])
                 else:
                     if event["type"] == "chunk":
                         partial.append(event["text"])
@@ -1494,7 +1565,8 @@ def _reply_events(store: Store, text: str):
                         f"falling back to non-stream run")
             yield {"type": "activity",
                    "text": "Streaming unavailable — retrying…"}
-            code, out = copilot.run(text, memories, goals)
+            code, out = copilot.run(text, memories, goals,
+                                    session_id=session_id)
             if out:
                 yield {"type": "chunk", "text": out}
             done = {"code": code, "text": out}
@@ -1553,7 +1625,7 @@ def chat_ask_stream(store: Store, text: str, conversation_id=None):
     yield {"type": "start", "conversation_id": cid}
     reply = ""
     try:
-        for event in _reply_events(store, text):
+        for event in _reply_events(store, text, cid):
             if event["type"] == "done":
                 reply = event["text"]
             else:
@@ -1680,7 +1752,10 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 length = int(self.headers.get("Content-Length", 0))
                 data = json.loads((self.rfile.read(length) or b"{}")
                               .decode("utf-8", "replace"))
-            if self.path == "/api/settings/home":
+            if self.path == "/api/settings/model":
+                self._json(set_model_settings(data.get("model", ""),
+                                              data.get("effort", "")))
+            elif self.path == "/api/settings/home":
                 self._send(json.dumps(set_home(data.get("path", ""))).encode("utf-8"),
                            "application/json; charset=utf-8")
             elif self.path == "/api/copilot/login":

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import uuid
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -49,7 +50,8 @@ CREATE TABLE IF NOT EXISTS runs (
     finished TEXT, status TEXT NOT NULL, output TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT 'New chat',
-    created TEXT NOT NULL, updated TEXT NOT NULL);
+    created TEXT NOT NULL, updated TEXT NOT NULL,
+    copilot_session TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
     conversation_id INTEGER NOT NULL REFERENCES conversations(id),
@@ -69,6 +71,13 @@ class Store:
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        # Migration for databases created before session reuse.
+        cols = [r[1] for r in self.conn.execute(
+            "PRAGMA table_info(conversations)")]
+        if "copilot_session" not in cols:
+            self.conn.execute(
+                "ALTER TABLE conversations ADD COLUMN "
+                "copilot_session TEXT NOT NULL DEFAULT ''")
         self.conn.commit()
 
     # -- memory ---------------------------------------------------------
@@ -126,7 +135,46 @@ class Store:
             "SELECT c.*, COUNT(m.id) AS message_count FROM conversations c "
             "LEFT JOIN messages m ON m.conversation_id = c.id "
             "WHERE c.id=? GROUP BY c.id", (cid,)).fetchone()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        chat = dict(row)
+        chat.pop("copilot_session", None)  # internal, not for the UI
+        return chat
+
+    def conversation_session(self, conversation_id) -> str | None:
+        """The Copilot session pinned to this conversation.
+
+        Generated once and stored, then passed as --session-id on
+        every message: the first run creates that session, later runs
+        resume it instead of cold-starting."""
+        with self._chat_lock:
+            try:
+                cid = int(conversation_id)
+            except (TypeError, ValueError):
+                return None
+            row = self.conn.execute(
+                "SELECT copilot_session FROM conversations WHERE id=?",
+                (cid,)).fetchone()
+            if row is None:
+                return None
+            if row[0]:
+                return row[0]
+            session_id = str(uuid.uuid4())
+            self.conn.execute(
+                "UPDATE conversations SET copilot_session=? WHERE id=?",
+                (session_id, cid))
+            self.conn.commit()
+            return session_id
+
+    def conversation_set_session(self, conversation_id,
+                                 session_id: str) -> None:
+        if not session_id:
+            return
+        with self._chat_lock:
+            self.conn.execute(
+                "UPDATE conversations SET copilot_session=? WHERE id=?",
+                (str(session_id), int(conversation_id)))
+            self.conn.commit()
 
     def _message_rows(self, conversation_id: int) -> list[dict]:
         rows = self.conn.execute(
@@ -153,7 +201,12 @@ class Store:
             "LEFT JOIN messages m ON m.conversation_id = c.id "
             "GROUP BY c.id ORDER BY c.updated DESC, c.id DESC LIMIT ?",
             (int(limit),)).fetchall()
-        return [dict(r) for r in rows]
+        chats = []
+        for r in rows:
+            chat = dict(r)
+            chat.pop("copilot_session", None)
+            chats.append(chat)
+        return chats
 
     def conversation_get(self, conversation_id) -> dict | None:
         chat = self._conversation_row(conversation_id)

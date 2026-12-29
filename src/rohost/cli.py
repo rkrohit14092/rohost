@@ -318,7 +318,8 @@ def main(argv=None) -> int:
             for k, v in sorted(load().items()):
                 print(f"{k} = {v}")
             print("set: rohost config home <path> | daily_run_cap <n> | "
-                  "quiet_hours 22-7 | notify_webhook <url> | role <role>")
+                  "quiet_hours 22-7 | notify_webhook <url> | role <role> | "
+                  "model auto | effort low")
         return 0
     if args.cmd == "vault":
         from .vault import vault_delete, vault_get, vault_set

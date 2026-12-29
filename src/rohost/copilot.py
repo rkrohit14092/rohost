@@ -63,9 +63,43 @@ _ACTION_WORDS = (
 )
 
 
-def _is_simple_chat(request: str) -> bool:
+def is_simple_chat(request: str) -> bool:
+    """Short, non-action chat: answer it on the fast path — minimal
+    prompt, no memory/goals/role dump, no custom agent, no MCP."""
     text = (request or "").strip().lower()
     return len(text) <= 120 and not any(w in text for w in _ACTION_WORDS)
+
+
+_is_simple_chat = is_simple_chat
+
+# Fast defaults: Auto routing + low reasoning effort. Both are
+# overridable in Settings (persisted in config) or by environment.
+DEFAULT_MODEL = "auto"
+DEFAULT_EFFORT = "low"
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def _setting(key: str, env: str, default: str) -> str:
+    if os.environ.get(env):
+        return os.environ[env]
+    try:
+        from .config import load
+        return load().get(key, default)
+    except Exception:  # noqa: BLE001 — settings must never block a reply
+        return default
+
+
+def model_setting(model: str | None = None) -> str:
+    if model is not None:
+        return model
+    return _setting("model", "ROHOST_COPILOT_MODEL",
+                    os.environ.get("ROHOST_MODEL") or DEFAULT_MODEL)
+
+
+def effort_setting(effort: str | None = None) -> str:
+    if effort is not None:
+        return effort
+    return _setting("effort", "ROHOST_EFFORT", DEFAULT_EFFORT)
 
 
 def _clip(text: str, limit: int) -> str:
@@ -73,14 +107,23 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
+SIMPLE_PREAMBLE = ("You are Rohost, a personal agent. Answer briefly "
+                   "and truthfully. Never ask for passwords or codes.")
+
+
 def build_prompt(request: str, memories: list[dict], goals: list[dict]) -> str:
-    simple = _is_simple_chat(request)
+    if is_simple_chat(request):
+        # Minimal prompt: the resumed Copilot session already holds
+        # the conversation, so re-dumping memory/goals/role on every
+        # small message is pure latency.
+        return f"{SIMPLE_PREAMBLE}\n\n{request}"
+    simple = False
     parts = [PREAMBLE]
     role = _role_context()
     if role:
-        parts.append(_clip(role, 600 if simple else MAX_ROLE_CHARS))
-    mem_cap = 5 if simple else MAX_MEMORIES
-    section_cap = 1200 if simple else MAX_MEMORY_SECTION
+        parts.append(_clip(role, MAX_ROLE_CHARS))
+    mem_cap = MAX_MEMORIES
+    section_cap = MAX_MEMORY_SECTION
     lines, used = [], 0
     for m in (memories or [])[:mem_cap]:
         line = "- " + _clip(m.get("text", ""), MAX_MEMORY_CHARS)
@@ -90,11 +133,11 @@ def build_prompt(request: str, memories: list[dict], goals: list[dict]) -> str:
         used += len(line)
     if lines:
         parts.append("## What you remember about the user\n" + "\n".join(lines))
-    goal_cap = 3 if simple else MAX_GOALS
+    goal_cap = MAX_GOALS
     goal_lines = []
     for g in (goals or [])[:goal_cap]:
         line = "- " + _clip(g.get("title", ""), 120)
-        if g.get("detail") and not simple:
+        if g.get("detail"):
             line += ": " + _clip(g["detail"], MAX_GOAL_DETAIL_CHARS)
         goal_lines.append(line)
     if goal_lines:
@@ -107,6 +150,9 @@ def build_command(prompt: str, agent: str = "rohost",
                   allow: list[str] | None = None,
                   deny: list[str] | None = None,
                   model: str | None = None,
+                  effort: str | None = None,
+                  session_id: str | None = None,
+                  simple: bool = False,
                   stream: bool = False) -> list[str]:
     # Non-streaming keeps -s (silent: reply only, clean to capture).
     # Streaming must NOT use -s: it suppresses every tool/activity line,
@@ -114,21 +160,43 @@ def build_command(prompt: str, agent: str = "rohost",
     # event stream (--output-format json) with token streaming on, so
     # reasoning, tool calls and results arrive live and the answer text
     # can still be extracted cleanly from message events.
+    #
+    # Speed: --session-id pins/resumes one Copilot session per Rohost
+    # conversation (no cold start, conversation context kept server-
+    # side); simple chat additionally skips the custom agent, custom
+    # instructions and every MCP server, which otherwise all load
+    # before the first token.
     output = (["--output-format", "json", "--stream", "on"] if stream
               else ["-s"])
-    cmd = ["copilot", "-p", prompt] + output + ["--no-ask-user"] + (["--fleet"] if __import__("os").environ.get("ROHOST_FLEET") else []) + [
-           f"--agent={agent}"]
-    if allow is None:
-        from .connectors import mcp_allow_tools
-        allow = DEFAULT_ALLOW + mcp_allow_tools()
-    deny = DEFAULT_DENY if deny is None else deny
-    if allow:
-        cmd.append("--allow-tool=" + ",".join(allow))
-    if deny:
-        cmd.append("--deny-tool=" + ",".join(deny))
-    model = model or os.environ.get("ROHOST_MODEL")
-    if model:
+    cmd = ["copilot", "-p", prompt] + output + ["--no-ask-user"]
+    if session_id:
+        cmd.append(f"--session-id={session_id}")
+    if os.environ.get("ROHOST_FLEET"):
+        cmd.append("--fleet")
+    if simple:
+        cmd += ["--no-custom-instructions", "--disable-builtin-mcps"]
+        try:
+            from .connectors import servers
+            cmd += [f"--disable-mcp-server={name}" for name in servers()]
+        except Exception:  # noqa: BLE001 — never block a reply on this
+            pass
+    else:
+        cmd.append(f"--agent={agent}")
+        if allow is None:
+            from .connectors import mcp_allow_tools
+            allow = DEFAULT_ALLOW + mcp_allow_tools()
+        deny = DEFAULT_DENY if deny is None else deny
+        if allow:
+            cmd.append("--allow-tool=" + ",".join(allow))
+        if deny:
+            cmd.append("--deny-tool=" + ",".join(deny))
+    model = model_setting(model)
+    if model and model != "default":
         cmd.append(f"--model={model}")
+    effort = effort_setting(effort)
+    if effort and effort != "default":
+        if effort in EFFORTS:
+            cmd.append(f"--effort={effort}")
     return cmd
 
 
@@ -158,10 +226,22 @@ INSTALL_HINT = (
 )
 
 
+_RETRYABLE = ("session", "resume", "--session-id", "--model", "--effort",
+              "unknown option", "unknown argument", "invalid argument",
+              "unrecognized", "no such model", "not a valid")
+
+
+def _retryable(text: str) -> bool:
+    low = (text or "").lower()
+    return any(marker in low for marker in _RETRYABLE)
+
+
 def run(request: str, memories: list[dict], goals: list[dict],
-        dry_run: bool = False, timeout: int = 1800) -> tuple[int, str]:
+        dry_run: bool = False, timeout: int = 1800,
+        session_id: str | None = None) -> tuple[int, str]:
+    simple = is_simple_chat(request)
     prompt = build_prompt(request, memories, goals)
-    cmd = build_command(prompt)
+    cmd = build_command(prompt, session_id=session_id, simple=simple)
     if dry_run:
         log("copilot", "dry run — command not executed")
         return 0, "DRY RUN — would execute:\n" + " ".join(
@@ -169,25 +249,43 @@ def run(request: str, memories: list[dict], goals: list[dict],
     if not copilot_available():
         log("copilot", "run skipped — Copilot CLI not installed/linked")
         return 127, INSTALL_HINT
-    log("copilot", f"run started (prompt {len(prompt)} chars, "
-                   f"{len(memories or [])} memories, "
-                   f"{len(goals or [])} goals, timeout {timeout}s)")
-    started = time.monotonic()
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace",
-                              stdin=subprocess.DEVNULL, env=_child_env(),
-                              timeout=timeout)
-    except subprocess.TimeoutExpired:
-        log("copilot", f"run timed out after {time.monotonic()-started:.1f}s")
-        raise
-    except Exception as e:  # noqa: BLE001
-        log("copilot", f"run error after {time.monotonic()-started:.1f}s: {e}")
-        raise
-    out = repair_mojibake((proc.stdout or proc.stderr).strip())
-    log("copilot", f"run finished in {time.monotonic()-started:.1f}s "
-                   f"(exit {proc.returncode}, {len(out)} chars)")
-    return proc.returncode, out
+    for attempt in (1, 2):
+        log("copilot", f"run started (prompt {len(prompt)} chars, "
+                       f"{'simple' if simple else 'work'}, "
+                       f"model {model_setting()}, "
+                       f"effort {effort_setting()}, "
+                       f"session {'resumed' if session_id else 'fresh'}, "
+                       f"timeout {timeout}s)")
+        started = time.monotonic()
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace",
+                                  stdin=subprocess.DEVNULL,
+                                  env=_child_env(), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            log("copilot", f"run timed out after "
+                           f"{time.monotonic()-started:.1f}s")
+            raise
+        except Exception as e:  # noqa: BLE001
+            log("copilot", f"run error after "
+                           f"{time.monotonic()-started:.1f}s: {e}")
+            raise
+        out = repair_mojibake((proc.stdout or "").strip())
+        err = repair_mojibake((proc.stderr or "").strip())
+        log("copilot", f"run finished in {time.monotonic()-started:.2f}s "
+                       f"total (exit {proc.returncode}, {len(out)} chars)")
+        if out or proc.returncode == 0:
+            return proc.returncode, out or err
+        if attempt == 1 and (session_id or True) and _retryable(err or out):
+            # Older CLI / stale session / unknown model: one retry with
+            # no session pin and default model/effort.
+            log("copilot", "run failed on session/model flags; "
+                           "retrying fresh with defaults")
+            session_id = None
+            cmd = build_command(prompt, simple=simple,
+                                model="default", effort="default")
+            continue
+        return proc.returncode, out or err
 
 
 def _pipe_reader(stream, kind: str, events: "queue.Queue") -> None:
@@ -263,6 +361,7 @@ class _EventParser:
         self.activity_parts: list[str] = []
         self.saw_json = False
         self.result_code: int | None = None
+        self.session_id = ""
         self._emitted = 0  # repaired answer chars already chunked
         self._reasoning_buf = ""
         self._reasoning_emitted = False
@@ -399,6 +498,8 @@ class _EventParser:
                     "tool.execution_progress", "tool.shell_output"):
             return self._tool_event(kind, merged)
         if kind == "session.start":
+            self.session_id = _first_str(
+                merged, ("sessionId", "session_id")) or self.session_id
             model = _first_str(merged, ("selectedModel", "model"))
             return self._activity(
                 f"Session started ({model})" if model
@@ -480,7 +581,38 @@ class _EventParser:
 
 
 def run_stream(request: str, memories: list[dict], goals: list[dict],
-               timeout: int = 1800):
+               timeout: int = 1800, session_id: str | None = None):
+    """Stream a reply, resuming the conversation's Copilot session.
+
+    If the pinned session (or model/effort flags) is rejected before
+    any answer text arrives — stale session, older CLI — retry once
+    fresh with defaults instead of failing the message.
+    """
+    yielded_chunk = False
+    try:
+        for event in _run_stream_once(request, memories, goals, timeout,
+                                      session_id=session_id):
+            if event["type"] == "chunk":
+                yielded_chunk = True
+            yield event
+    except subprocess.TimeoutExpired:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if yielded_chunk or not _retryable(str(e)):
+            raise
+        log("copilot", "stream failed on session/model flags; "
+                       "retrying fresh with defaults")
+        yield {"type": "activity",
+               "text": "Session unavailable — starting fresh…"}
+        yield from _run_stream_once(request, memories, goals, timeout,
+                                    session_id=None, model="default",
+                                    effort="default")
+
+
+def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
+                     timeout: int = 1800, session_id: str | None = None,
+                     model: str | None = None,
+                     effort: str | None = None):
     """Run Copilot, yielding everything it does as it happens.
 
     Streaming runs use Copilot's JSONL event stream (no -s silent
@@ -497,15 +629,21 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
     Cross-platform: stdout/stderr are drained by reader threads feeding
     a queue — never selectors, which cannot watch pipes on Windows.
     """
+    simple = is_simple_chat(request)
     prompt = build_prompt(request, memories, goals)
-    cmd = build_command(prompt, stream=True)
+    cmd = build_command(prompt, stream=True, session_id=session_id,
+                        simple=simple, model=model, effort=effort)
     if not copilot_available():
         log("copilot", "run skipped — Copilot CLI not installed/linked")
-        yield {"type": "done", "code": 127, "text": INSTALL_HINT}
+        yield {"type": "done", "code": 127, "text": INSTALL_HINT,
+               "session_id": session_id or ""}
         return
     log("copilot", f"streaming run started (prompt {len(prompt)} chars, "
-                   f"{len(memories or [])} memories, "
-                   f"{len(goals or [])} goals, timeout {timeout}s)")
+                   f"{'simple' if simple else 'work'}, "
+                   f"model {model_setting(model)}, "
+                   f"effort {effort_setting(effort)}, "
+                   f"session {'resumed' if session_id else 'fresh'}, "
+                   f"timeout {timeout}s)")
     yield {"type": "activity", "text": "Starting Copilot…"}
     started = time.monotonic()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
@@ -529,6 +667,20 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
     err_line = ""
     stream_error: Exception | None = None
     open_streams = {"stdout", "stderr"}
+    first_activity_at = None
+    first_chunk_at = None
+
+    def timed(events):
+        nonlocal first_activity_at, first_chunk_at
+        for event in events:
+            now = time.monotonic() - started
+            if event["type"] == "activity" and first_activity_at is None:
+                first_activity_at = now
+            if event["type"] == "chunk" and first_chunk_at is None:
+                first_chunk_at = now
+                if first_activity_at is None:
+                    first_activity_at = now
+            yield event
 
     def feed_stdout(text: str, final: bool = False):
         """Yield events for stdout text, line by line for JSONL.
@@ -573,7 +725,7 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                                f"{time.monotonic()-started:.1f}s")
                 raise subprocess.TimeoutExpired(cmd, timeout)
             try:
-                kind, data = events.get(timeout=0.5)
+                kind, data = events.get(timeout=0.1)
             except queue.Empty:
                 continue  # UI elapsed timer covers the quiet stretches
             if kind == "error":
@@ -586,22 +738,22 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                 open_streams.discard(kind)
                 tail = decoders[kind].decode(b"", final=True)
                 if kind == "stdout":
-                    yield from feed_stdout(tail, final=True)
+                    yield from timed(feed_stdout(tail, final=True))
                 elif (err_line + tail).strip():
-                    yield from parser._activity(err_line + tail)
+                    yield from timed(parser._activity(err_line + tail))
                     err_line = ""
                 continue
             text = decoders[kind].decode(data)
             if not text:
                 continue
             if kind == "stdout":
-                yield from feed_stdout(text)
+                yield from timed(feed_stdout(text))
             else:
                 err_line += text
                 while "\n" in err_line:
                     line, err_line = err_line.split("\n", 1)
                     if line.strip():
-                        yield from parser._activity(line)
+                        yield from timed(parser._activity(line))
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -617,7 +769,7 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                 stream.close()
             except Exception:  # noqa: BLE001
                 pass
-    yield from parser.flush_plain()
+    yield from timed(parser.flush_plain())
     out = parser.answer()
     code = proc.returncode or 0
     if parser.result_code is not None:
@@ -626,12 +778,23 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
         # Nothing usable arrived (reader crash, or e.g. an older CLI
         # rejecting --output-format json): let the caller fall back
         # to the plain silent run() instead of showing a raw error.
+        detail = " ".join(parser.activity_parts[-5:])
         raise stream_error or RuntimeError(
-            f"Copilot streaming run exited {code} with no answer")
+            f"Copilot streaming run exited {code} with no answer: "
+            f"{detail}")
     if not out:
         out = "\n".join(parser.activity_parts).strip()
-    log("copilot", f"streaming run finished in "
-                   f"{time.monotonic()-started:.1f}s "
+    total = time.monotonic() - started
+    log("copilot", f"streaming run finished: first activity "
+                   f"{first_activity_at:.2f}s, first token "
+                   f"{first_chunk_at:.2f}s, total {total:.2f}s "
                    f"(exit {code}, {len(out)} chars, "
-                   f"{len(parser.activity_parts)} activity lines)")
-    yield {"type": "done", "code": code, "text": out}
+                   f"{len(parser.activity_parts)} activity lines)"
+                   if first_activity_at is not None
+                   and first_chunk_at is not None else
+                   f"streaming run finished in {total:.2f}s total "
+                   f"(exit {code}, {len(out)} chars)")
+    yield {"type": "done", "code": code, "text": out,
+           "session_id": parser.session_id or session_id or "",
+           "first_activity_s": first_activity_at,
+           "first_token_s": first_chunk_at, "total_s": total}
