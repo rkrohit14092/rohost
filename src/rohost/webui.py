@@ -2210,6 +2210,26 @@ def _permission_card(store: Store, event: dict) -> str | None:
     return f"Approval card shown for: {what}"
 
 
+def _recent_context(store: Store, conversation_id, text: str) -> list:
+    """Recent turns before the current message, for classification.
+
+    The current user message is already saved when generation
+    starts, so drop that trailing copy: a follow-up like "any
+    comment on that?" must be judged against the Bitbucket turn
+    before it, not against itself."""
+    if conversation_id is None:
+        return []
+    try:
+        chat = store.conversation_get(conversation_id) or {}
+    except Exception:  # noqa: BLE001 — context is an aid, not a gate
+        return []
+    messages = list(chat.get("messages") or [])
+    if messages and messages[-1].get("role") == "user" \
+            and messages[-1].get("text") == text:
+        messages.pop()
+    return messages[-6:]
+
+
 def _reply_events(store: Store, text: str, conversation_id=None):
     """Yield activity/chunk events, ending with a done event whose text
     is the authoritative full reply. Never raises: errors become the
@@ -2241,7 +2261,8 @@ def _reply_events(store: Store, text: str, conversation_id=None):
         yield {"type": "chunk", "text": reply}
         yield {"type": "done", "code": 127, "text": reply}
         return
-    simple = copilot.is_simple_chat(text)
+    context = _recent_context(store, conversation_id, text)
+    simple = copilot.is_simple_chat(text, context)
     # Simple chat: no memory/goal dump, no agent/MCP load (handled in
     # copilot.build_command) — just the resumed session + the message.
     memories, goals = ([], []) if simple else \
@@ -2267,7 +2288,8 @@ def _reply_events(store: Store, text: str, conversation_id=None):
         try:
             for event in copilot.run_stream(run_text, memories, goals,
                                             session_id=session_id,
-                                            add_dirs=add_dirs):
+                                            add_dirs=add_dirs,
+                                            context=context):
                 if event["type"] == "done":
                     done = event
                     if conversation_id is not None and \
@@ -2306,7 +2328,8 @@ def _reply_events(store: Store, text: str, conversation_id=None):
                    "text": "Streaming unavailable — retrying…"}
             code, out = copilot.run(run_text, memories, goals,
                                     session_id=session_id,
-                                    add_dirs=add_dirs)
+                                    add_dirs=add_dirs,
+                                    context=context)
             if out:
                 yield {"type": "chunk", "text": out}
             done = {"code": code, "text": out}

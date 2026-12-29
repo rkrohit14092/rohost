@@ -218,6 +218,14 @@ def _current_url() -> str:
             or _last_action_url(actions))
 
 
+def last_url() -> str:
+    """Last page the browser showed, across processes ("" if none).
+
+    Follow-up turns ("any comment on that?") reopen this page
+    instead of answering from memory or claiming no browser."""
+    return _current_url()
+
+
 def _adopt_disk_state() -> None:
     """Pull url/title/actions from the mirror into this process so
     taking over (or handing back) does not lose the current page."""
@@ -532,13 +540,84 @@ def _signin_info(page) -> dict | None:
     return None
 
 
+def _settle(page) -> None:
+    """Give SPA content (PR comments etc.) a moment to render.
+
+    domcontentloaded alone often snapshots a dashboard shell whose
+    comments/activity have not loaded yet — the model then sees a
+    comment count with no comment content. Best effort only."""
+    for state, timeout in (("networkidle", 3000),):
+        try:
+            page.wait_for_load_state(state, timeout=timeout)
+        except Exception:  # noqa: BLE001 — SPA may never go idle
+            pass
+    try:
+        page.wait_for_timeout(500)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# Comment/activity blocks, extracted separately so they are not
+# buried (or truncated away) in the page text: a follow-up asking
+# "any comment on that?" needs who wrote what, not just "2".
+_COMMENT_SELECTORS = (
+    "[data-testid*='comment' i]", "[class*='comment' i]",
+    "[id*='comment' i]", "[aria-label*='comment' i]",
+    "article", "[role='article']",
+)
+
+
+def _page_comments(page) -> list[str]:
+    try:
+        found = page.evaluate(
+            """(selectors) => {
+              const seen = new Set(), out = [];
+              for (const sel of selectors) {
+                for (const el of document.querySelectorAll(sel)) {
+                  const text = (el.innerText || '').trim()
+                    .replace(/\\n{3,}/g, '\\n\\n');
+                  if (text.length < 3 || text.length > 4000) continue;
+                  if (seen.has(text)) continue;
+                  // skip containers that merely wrap a smaller block
+                  if (out.some(t => t.includes(text))) continue;
+                  seen.add(text); out.push(text);
+                  if (out.length >= 30) return out;
+                }
+              }
+              return out;
+            }""", list(_COMMENT_SELECTORS))
+    except Exception:  # noqa: BLE001 — extraction aid only
+        return []
+    comments, used = [], 0
+    for item in found or []:
+        text = str(item).strip()
+        if not text or used + len(text) > 8000:
+            continue
+        comments.append(text)
+        used += len(text)
+    return comments
+
+
 def _snapshot(page) -> dict:
-    text = page.inner_text("body")[:8000]
-    links = page.eval_on_selector_all(
-        "a[href]", "els => els.slice(0,80).map(e => "
-        "({text: e.innerText.trim().slice(0,80), href: e.href}))")
+    try:
+        text = page.inner_text("body")[:16000]
+    except Exception:  # noqa: BLE001 — still return what we can
+        text = ""
+    try:
+        links = page.eval_on_selector_all(
+            "a[href]", "els => els.slice(0,120).map(e => "
+            "({text: e.innerText.trim().slice(0,120), href: e.href}))")
+    except Exception:  # noqa: BLE001
+        links = []
+    try:
+        headings = page.eval_on_selector_all(
+            "h1,h2,h3", "els => els.slice(0,40).map(e => "
+            "e.innerText.trim()).filter(Boolean)")
+    except Exception:  # noqa: BLE001
+        headings = []
     snap = {"url": page.url, "title": page.title(),
-            "text": text, "links": links}
+            "text": text, "links": links, "headings": headings,
+            "comments": _page_comments(page)}
     info = _signin_info(page)
     if info:
         snap["signin"] = info
@@ -709,6 +788,7 @@ def browse(url: str, action: str = "open", selector: str = "",
             page.keyboard.press("Enter")
             page.wait_for_load_state("domcontentloaded")
             _record("press-enter", page.url)
+        _settle(page)
         _capture(page)
         if screenshot:
             page.screenshot(path=screenshot)

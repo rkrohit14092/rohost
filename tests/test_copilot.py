@@ -68,7 +68,8 @@ class CopilotTest(unittest.TestCase):
         self.assertEqual(server["args"], ["-m", "rohost", "mcp"])
         prompt = copilot.build_prompt("open bitbucket", [], [])
         self.assertIn("browser_open", prompt)
-        self.assertIn("never say this session cannot receive", prompt)
+        self.assertIn("say browser tools/approval are", prompt)
+        self.assertIn("unavailable in this turn", prompt)
 
     def test_streaming_command_shows_all_activity(self):
         # -s (silent) suppresses tool/activity output: streaming runs

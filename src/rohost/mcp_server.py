@@ -45,9 +45,13 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}, "required": []}},
     {"name": "browser_open",
      "description": "Open a URL in the user's persistent browser profile and "
-                    "return title, visible text, and links. Read-only and "
+                    "return title, visible text, headings, comment blocks, "
+                    "and links. Read-only and "
                     "pre-approved: never needs approval. MUST be called "
-                    "for research/search/latest/open-a-site requests "
+                    "for research/search/latest/open-a-site requests and "
+                    "for follow-ups about a page/PR/comments just shown "
+                    "(reopen that page and read the actual content; "
+                    "never claim browser tools are unavailable) "
                     "(e.g. https://www.google.com/search?q=<query>) — "
                     "never answer those from memory. If the page is a "
                     "sign-in page, Rohost handles it securely itself: "
