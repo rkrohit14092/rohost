@@ -72,7 +72,8 @@ class WebUiTest(unittest.TestCase):
                        'id="browser-panel"', 'id="browser-toggle"',
                        'id="browser-dot"', "Take over",
                        "Hand back to Rohost", "/api/browser/state",
-                       "/api/browser/screenshot", "/api/browser/takeover"):
+                       "/api/browser/screenshot", "/api/browser/takeover",
+                       "setBrowserPanel(true)", "browserClosedFor"):
             self.assertIn(marker, PAGE)
         self.assertNotIn("GitHub " + "Copilot", PAGE)
         self.assertNotIn("M" + "use", PAGE)

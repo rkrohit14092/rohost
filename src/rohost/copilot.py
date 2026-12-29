@@ -15,6 +15,7 @@ import os
 import queue
 import re
 import shutil
+import sys
 import subprocess
 import threading
 import time
@@ -38,6 +39,11 @@ Rules:
 - Use the memory and goals below; save durable new facts with the
   memory_remember MCP tool when available.
 - Lead with the result. Keep it short and concrete.
+- Browser: `browser_open` is read-only/pre-approved — just call it
+  to open/check a site; never say this session cannot receive browser
+  approval. Click/type: call `browser_act`; Rohost shows an approval
+  card and waits inside the call. Relay Playwright install commands
+  verbatim in a code block if a tool result gives them.
 """
 
 
@@ -153,7 +159,8 @@ def build_command(prompt: str, agent: str = "rohost",
                   effort: str | None = None,
                   session_id: str | None = None,
                   simple: bool = False,
-                  stream: bool = False) -> list[str]:
+                  stream: bool = False,
+                  register_mcp: bool = True) -> list[str]:
     # Non-streaming keeps -s (silent: reply only, clean to capture).
     # Streaming must NOT use -s: it suppresses every tool/activity line,
     # leaving the UI blind until the end. Instead ask for the JSONL
@@ -177,11 +184,14 @@ def build_command(prompt: str, agent: str = "rohost",
         cmd += ["--no-custom-instructions", "--disable-builtin-mcps"]
         try:
             from .connectors import servers
-            cmd += [f"--disable-mcp-server={name}" for name in servers()]
+            cmd += [f"--disable-mcp-server={name}"
+                    for name in {*servers(), "rohost"}]
         except Exception:  # noqa: BLE001 — never block a reply on this
             pass
     else:
         cmd.append(f"--agent={agent}")
+        if register_mcp:
+            cmd += ["--additional-mcp-config", _rohost_mcp_config()]
         if allow is None:
             from .connectors import mcp_allow_tools
             allow = DEFAULT_ALLOW + mcp_allow_tools()
@@ -198,6 +208,28 @@ def build_command(prompt: str, agent: str = "rohost",
         if effort in EFFORTS:
             cmd.append(f"--effort={effort}")
     return cmd
+
+
+def _rohost_mcp_config() -> str:
+    """Per-session registration of Rohost's own MCP server.
+
+    Without this the browser/memory tools only exist if the user
+    manually added Rohost to ~/.copilot/mcp-config.json — and an
+    unregistered/unlisted tool in headless mode is denied outright,
+    which reads to the user as "can't receive browser approval".
+    """
+    from pathlib import Path
+    src = str(Path(__file__).resolve().parents[1])
+    env = {"PYTHONPATH": src}
+    try:
+        from .store import home
+        env["ROHOST_HOME"] = str(home())
+    except Exception:  # noqa: BLE001
+        pass
+    return json.dumps({"mcpServers": {"rohost": {
+        "type": "stdio", "command": sys.executable,
+        "args": ["-m", "rohost", "mcp"], "env": env,
+        "tools": ["*"]}}})
 
 
 def _child_env() -> dict:
@@ -227,6 +259,7 @@ INSTALL_HINT = (
 
 
 _RETRYABLE = ("session", "resume", "--session-id", "--model", "--effort",
+              "--additional-mcp-config", "additional-mcp-config",
               "unknown option", "unknown argument", "invalid argument",
               "unrecognized", "no such model", "not a valid")
 
@@ -283,7 +316,8 @@ def run(request: str, memories: list[dict], goals: list[dict],
                            "retrying fresh with defaults")
             session_id = None
             cmd = build_command(prompt, simple=simple,
-                                model="default", effort="default")
+                                model="default", effort="default",
+                                register_mcp=False)
             continue
         return proc.returncode, out or err
 
@@ -606,13 +640,14 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                "text": "Session unavailable — starting fresh…"}
         yield from _run_stream_once(request, memories, goals, timeout,
                                     session_id=None, model="default",
-                                    effort="default")
+                                    effort="default", register_mcp=False)
 
 
 def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
                      timeout: int = 1800, session_id: str | None = None,
                      model: str | None = None,
-                     effort: str | None = None):
+                     effort: str | None = None,
+                     register_mcp: bool = True):
     """Run Copilot, yielding everything it does as it happens.
 
     Streaming runs use Copilot's JSONL event stream (no -s silent
@@ -632,7 +667,8 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
     simple = is_simple_chat(request)
     prompt = build_prompt(request, memories, goals)
     cmd = build_command(prompt, stream=True, session_id=session_id,
-                        simple=simple, model=model, effort=effort)
+                        simple=simple, model=model, effort=effort,
+                        register_mcp=register_mcp)
     if not copilot_available():
         log("copilot", "run skipped — Copilot CLI not installed/linked")
         yield {"type": "done", "code": 127, "text": INSTALL_HINT,

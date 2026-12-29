@@ -8,7 +8,12 @@ class ConnectorTest(unittest.TestCase):
         c.CONFIG = Path(tempfile.mkdtemp()) / "mcp-config.json"
         self.assertTrue(c.connect("github"))
         self.assertFalse(c.connect("nope"))
-        self.assertIn("mcp(github)", c.mcp_allow_tools())
+        allow = c.mcp_allow_tools()
+        # Copilot syntax is server(tool) / bare server — no mcp(...) kind
+        self.assertIn("github", allow)
+        self.assertIn("rohost(browser_open)", allow)
+        self.assertIn("rohost(browser_act)", allow)
+        self.assertFalse(any(a.startswith("mcp(") for a in allow))
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,9 +36,37 @@ def servers() -> dict:
     return load_config().get("mcpServers", {})
 
 
+# Rohost's own MCP tools, pre-approved by exact name. Copilot's
+# --allow-tool syntax for MCP is `server(tool)` (or bare `server` for
+# all of a server's tools) — there is no `mcp(...)` kind, and an
+# unlisted tool in headless mode is denied because there is no
+# interactive prompt to approve it. That denial is what made Rohost
+# claim it "can't receive browser approval" for a plain page open.
+# browser_open is read-only and must never need approval.
+# browser_act is allowed at this layer only so the call reaches
+# Rohost, where it always raises an approval card and waits for the
+# user's decision before clicking/typing anything.
+ROHOST_TOOLS = ("memory_remember", "memory_search", "goal_add",
+                "goal_list", "schedule_add", "schedule_list",
+                "browser_open", "browser_act")
+
+
+def rohost_allow_tools() -> list[str]:
+    """Exact pre-approvals for Rohost's own MCP tools."""
+    return [f"rohost({tool})" for tool in ROHOST_TOOLS]
+
+
 def mcp_allow_tools() -> list[str]:
-    """Allow entries for every configured MCP server's tools."""
-    return [f"mcp({name})" for name in servers()]
+    """Allow entries for Rohost's tools + configured MCP servers.
+
+    Configured servers are allowed by bare server name (all their
+    tools), as before; Rohost itself is always included by exact
+    tool name even if it is not in the user's mcp-config.json,
+    because build_command registers it per-session.
+    """
+    allow = rohost_allow_tools()
+    allow += [name for name in servers() if name != "rohost"]
+    return allow
 
 
 def connect(preset: str) -> bool:

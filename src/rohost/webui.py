@@ -1095,8 +1095,10 @@ $('file').onchange=async e=>{
 function approvalCard(a,inline){
   const d=document.createElement('div');
   d.className=inline?'approval':'card';
+  const shown={};Object.keys(a.payload||{}).forEach(k=>{
+    if(k[0]!=='_')shown[k]=a.payload[k]});
   d.innerHTML='<h4>Permission needed — <span>'+esc(a.action)+'</span></h4>'+
-    '<pre>'+esc(JSON.stringify(a.payload,null,2))+'</pre>'+
+    '<pre>'+esc(JSON.stringify(shown,null,2))+'</pre>'+
     '<div class="actions"><button class="btn approve">Approve</button>'+
     '<button class="btn deny">Deny</button></div>';
   const [ok,no]=d.querySelectorAll('button');
@@ -1313,6 +1315,7 @@ $('home-save').onclick=async()=>{
 try{loadSettings()}catch(e){console.error(e)}
 /* live browser panel */
 let browserOpen=false,browserTimer=null,shotUrl=null,browserSeen=null;
+let browserClosedFor=null;
 function renderBrowser(s){
   const live=s.active||s.takeover;
   $('browser-dot').className='dot '+(live?'':'off');
@@ -1346,7 +1349,9 @@ function renderBrowser(s){
   if(browserSeen===null)browserSeen=sig;
   else if(sig&&sig!==browserSeen){browserSeen=sig;
     const a=acts[acts.length-1];
-    addActivityChip(a.action+' '+(a.detail||''),true);}
+    addActivityChip(a.action+' '+(a.detail||''),true);
+    /* browser activity started: show the live panel */
+    if(!browserOpen&&browserClosedFor!==sig)setBrowserPanel(true);}
   const rows=acts.slice().reverse();
   $('bp-entries').innerHTML=rows.length?rows.map(a=>
     '<div class="bp-entry"><time>'+esc(a.time)+'</time>'+
@@ -1380,7 +1385,7 @@ function setBrowserPanel(open){
     browserTimer=setInterval(()=>{browserState();browserShot()},2000)}
 }
 $('browser-toggle').onclick=()=>setBrowserPanel(!browserOpen);
-$('browser-close').onclick=()=>setBrowserPanel(false);
+$('browser-close').onclick=()=>{browserClosedFor=browserSeen;setBrowserPanel(false)};
 async function setTakeover(on){
   $('bp-takeover').disabled=true;$('bp-handback').disabled=true;
   $('bp-note').textContent=on?'Opening the browser window for you…'
@@ -1395,9 +1400,10 @@ async function setTakeover(on){
 $('bp-takeover').onclick=()=>setTakeover(true);
 $('bp-handback').onclick=()=>setTakeover(false);
 try{browserState()}catch(e){console.error(e)}
-setInterval(()=>{if(!browserOpen)browserState()},5000);
+setInterval(()=>{if(!browserOpen)browserState()},2000);
 try{refresh();refreshFiles();loadChats(true)}catch(e){console.error(e)}
-setInterval(()=>{refresh();refreshFiles()},15000);q.focus();
+setInterval(()=>{refresh()},4000);
+setInterval(()=>{refreshFiles()},15000);q.focus();
 </script></body></html>"""
 
 
@@ -1930,13 +1936,25 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 decided = store.approval_decide(data["id"], bool(data["approve"]))
                 reply = "denied"
                 if decided and decided["status"] == "approved":
-                    log("approval", f"#{data['id']} executing "
-                                    f"{decided['action']}")
-                    from .browser import browse
                     a = decided["payload"]
-                    reply = str(browse(a["url"], action=a.get("action", "click"),
-                                       selector=a.get("selector", ""),
-                                       value=a.get("value", ""), confirm=True))[:2000]
+                    if a.get("_waiting"):
+                        # A live MCP call is waiting on this decision
+                        # and will execute + continue the same run.
+                        reply = ("Rohost is continuing with that action "
+                                 "now.")
+                    elif store.approval_claim(data["id"]):
+                        log("approval", f"#{data['id']} executing "
+                                        f"{decided['action']}")
+                        from .browser import browse
+                        result = browse(
+                            a["url"], action=a.get("action", "click"),
+                            selector=a.get("selector", ""),
+                            value=a.get("value", ""), confirm=True)
+                        store.approval_finish(
+                            data["id"], ok="error" not in result)
+                        reply = str(result)[:2000]
+                    else:
+                        reply = "Already being executed."
                 self._send(json.dumps({"reply": reply}).encode("utf-8"),
                            "application/json; charset=utf-8")
             elif self.path.startswith("/api/upload"):

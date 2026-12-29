@@ -300,6 +300,35 @@ class Store:
                  "payload": _j.loads(r["payload"]), "status": r["status"]}
                 for r in rows]
 
+    def approval_status(self, aid: int) -> str | None:
+        """Current status of one approval (fresh read: the decision
+        is usually made by another process, the UI server)."""
+        row = self.conn.execute(
+            "SELECT status FROM approvals WHERE id=?", (aid,)).fetchone()
+        return row["status"] if row else None
+
+    def approval_claim(self, aid: int) -> bool:
+        """Atomically claim an approved approval for execution, so
+        exactly one waiter (MCP call or UI) runs the action."""
+        cur = self.conn.execute(
+            "UPDATE approvals SET status='executing' "
+            "WHERE id=? AND status='approved'", (aid,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def approval_finish(self, aid: int, ok: bool = True) -> None:
+        self.conn.execute(
+            "UPDATE approvals SET status=? WHERE id=? AND status='executing'",
+            ("done" if ok else "failed", aid))
+        self.conn.commit()
+
+    def approval_expire(self, aid: int) -> bool:
+        cur = self.conn.execute(
+            "UPDATE approvals SET status='expired' "
+            "WHERE id=? AND status='pending'", (aid,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
     def approval_decide(self, aid: int, approve: bool) -> dict | None:
         import json as _j
         row = self.conn.execute(

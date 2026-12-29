@@ -241,11 +241,19 @@ def main(argv=None) -> int:
             d = store.approval_decide(args.id, args.decision == "approve")
             print(d)
             if d and d["status"] == "approved":
-                from .browser import browse
                 a = d["payload"]
-                print(browse(a["url"], action=a.get("action", "click"),
-                             selector=a.get("selector", ""),
-                             value=a.get("value", ""), confirm=True))
+                if a.get("_waiting"):
+                    print("Approved — the waiting Rohost run will "
+                          "execute it and continue.")
+                elif store.approval_claim(args.id):
+                    from .browser import browse
+                    result = browse(
+                        a["url"], action=a.get("action", "click"),
+                        selector=a.get("selector", ""),
+                        value=a.get("value", ""), confirm=True)
+                    store.approval_finish(args.id,
+                                          ok="error" not in result)
+                    print(result)
         else:
             for a in store.approval_list():
                 print(f"#{a['id']} {a['action']} {a['payload']}")

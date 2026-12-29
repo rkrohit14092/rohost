@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -17,6 +18,24 @@ class CopilotTest(unittest.TestCase):
         self.assertIn("shell(git push)", joined)
         self.assertNotIn("--allow-all", joined)
         self.assertNotIn("--yolo", joined)
+
+    def test_browser_tools_preapproved_and_mcp_registered(self):
+        # Regression: "open Bitbucket" was denied in headless mode
+        # because the allow-list used a non-existent mcp(...) syntax
+        # and Rohost's MCP server was never registered per-session.
+        cmd = copilot.build_command("open bitbucket, check my PRs",
+                                    stream=True)
+        joined = " ".join(cmd)
+        self.assertIn("rohost(browser_open)", joined)
+        self.assertIn("rohost(browser_act)", joined)
+        self.assertNotIn("mcp(", joined)
+        self.assertIn("--additional-mcp-config", cmd)
+        config = json.loads(cmd[cmd.index("--additional-mcp-config") + 1])
+        server = config["mcpServers"]["rohost"]
+        self.assertEqual(server["args"], ["-m", "rohost", "mcp"])
+        prompt = copilot.build_prompt("open bitbucket", [], [])
+        self.assertIn("browser_open", prompt)
+        self.assertIn("never say this session cannot receive", prompt)
 
     def test_streaming_command_shows_all_activity(self):
         # -s (silent) suppresses tool/activity output: streaming runs

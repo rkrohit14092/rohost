@@ -19,16 +19,22 @@ deleting always need explicit approval.
 from __future__ import annotations
 
 import datetime
+import json
+import os
 import queue
+import time
 import threading
 from pathlib import Path
 
 from .log import log, snippet
 from .store import home
 
-INSTALL_HINT = ("Browser module needs Playwright:\n"
-                "  pip install 'rohost[browser]'\n"
-                "  playwright install chromium")
+INSTALL_HINT = ("Playwright is not installed, so Rohost cannot open "
+                "the browser yet. Install it, then restart Rohost:\n"
+                "```\n"
+                'pip install "rohost[browser]"\n'
+                "playwright install chromium\n"
+                "```")
 
 _MAX_ACTIONS = 50
 
@@ -67,19 +73,58 @@ _state = {
 }
 
 
+def _state_file():
+    return home() / "browser-state.json"
+
+
+def _shot_file():
+    return home() / "browser-shot.png"
+
+
+def _persist() -> None:
+    """Mirror state to disk: browsing runs in the MCP process while
+    the UI panel is served by another process, so in-memory state
+    alone leaves the panel blind."""
+    try:
+        with _lock:
+            snap = dict(_state)
+            snap["actions"] = list(_state["actions"])
+        snap["updated"] = time.time()
+        snap["pid"] = os.getpid()
+        _state_file().write_text(json.dumps(snap), encoding="utf-8")
+    except Exception:  # noqa: BLE001 — panel aid, never break browsing
+        pass
+
+
 def _record(action: str, detail: str = "") -> None:
     entry = {"time": datetime.datetime.now().strftime("%H:%M:%S"),
              "action": action, "detail": snippet(detail, 120)}
     with _lock:
         _state["actions"] = (_state["actions"] + [entry])[-_MAX_ACTIONS:]
+    _persist()
     log("browser", f"{action} {entry['detail']}".rstrip())
 
 
 def state() -> dict:
-    """Snapshot for the UI panel. Safe when no browser is running."""
+    """Snapshot for the UI panel. Safe when no browser is running.
+
+    Merges the on-disk mirror so activity from the MCP process
+    (where Copilot's browser tools run) shows in the UI process.
+    """
     with _lock:
         snap = dict(_state)
         snap["actions"] = list(_state["actions"])
+    try:
+        disk = json.loads(_state_file().read_text(encoding="utf-8"))
+        if disk.get("pid") != os.getpid():
+            for key in ("active", "headed", "url", "title", "error",
+                        "actions"):
+                if key in disk:
+                    snap[key] = disk[key]
+            snap["takeover"] = snap["takeover"] or disk.get(
+                "takeover", False)
+    except Exception:  # noqa: BLE001 — no mirror yet
+        pass
     snap["installed"] = available()
     snap["install_hint"] = None if snap["installed"] else INSTALL_HINT
     return snap
@@ -88,6 +133,7 @@ def state() -> dict:
 def _set(**kw) -> None:
     with _lock:
         _state.update(kw)
+    _persist()
 
 
 # --------------------------------------------------------------------------
@@ -221,6 +267,10 @@ def browse(url: str, action: str = "open", selector: str = "",
             page.keyboard.press("Enter")
             page.wait_for_load_state("domcontentloaded")
             _record("press-enter", page.url)
+        try:
+            page.screenshot(path=str(_shot_file()))
+        except Exception:  # noqa: BLE001 — panel aid only
+            pass
         if screenshot:
             page.screenshot(path=screenshot)
         _refresh_page_info()
@@ -236,8 +286,15 @@ def browse(url: str, action: str = "open", selector: str = "",
 
 def screenshot_png() -> bytes | None:
     """Current page as PNG bytes, or None if no browser is running."""
-    if not available() or not _state["active"]:
+    if not available():
         return None
+    if not _state["active"]:
+        # Browsing may be running in the MCP process; serve its
+        # last saved frame.
+        try:
+            return _shot_file().read_bytes()
+        except OSError:
+            return None
 
     def job():
         if _page is None:
