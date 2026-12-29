@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import codecs
 import os
-import selectors
+import queue
 import shutil
 import subprocess
+import threading
 import time
 
 from .log import log
@@ -163,6 +164,26 @@ def run(request: str, memories: list[dict], goals: list[dict],
     return proc.returncode, out
 
 
+def _pipe_reader(stream, kind: str, events: "queue.Queue") -> None:
+    """Copy one subprocess pipe into the event queue, chunk by chunk.
+
+    Runs in its own thread: Windows cannot select() on pipes (that is
+    WinError 10038, "not a socket"), so blocking reads in threads are
+    the cross-platform way to stream stdout and stderr together.
+    """
+    try:
+        read = getattr(stream, "read1", None) or stream.read
+        while True:
+            data = read(4096)
+            if not data:
+                break
+            events.put((kind, data))
+    except Exception as e:  # noqa: BLE001 — reported to the consumer
+        events.put(("error", (kind, e)))
+    finally:
+        events.put((kind, None))  # EOF
+
+
 def run_stream(request: str, memories: list[dict], goals: list[dict],
                timeout: int = 1800):
     """Run Copilot, yielding output as it arrives.
@@ -173,6 +194,9 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
     produced, and finally {"type": "done", "code": int, "text": full}
     where full is the complete reply to save/show. Raises
     subprocess.TimeoutExpired on timeout, like run().
+
+    Cross-platform: stdout/stderr are drained by reader threads feeding
+    a queue — never selectors, which cannot watch pipes on Windows.
     """
     prompt = build_prompt(request, memories, goals)
     cmd = build_command(prompt)
@@ -187,12 +211,19 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
     started = time.monotonic()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
-    sel = selectors.DefaultSelector()
-    decoders = {}
-    for stream, kind in ((proc.stdout, "chunk"), (proc.stderr, "activity")):
-        os.set_blocking(stream.fileno(), False)
-        sel.register(stream, selectors.EVENT_READ, kind)
-        decoders[kind] = codecs.getincrementaldecoder("utf-8")("replace")
+    events: queue.Queue = queue.Queue()
+    readers = [
+        threading.Thread(target=_pipe_reader, args=(proc.stdout, "chunk",
+                                                     events),
+                         daemon=True, name="rohost-copilot-stdout"),
+        threading.Thread(target=_pipe_reader, args=(proc.stderr, "activity",
+                                                     events),
+                         daemon=True, name="rohost-copilot-stderr"),
+    ]
+    for reader in readers:
+        reader.start()
+    decoders = {kind: codecs.getincrementaldecoder("utf-8")("replace")
+                for kind in ("chunk", "activity")}
     out_parts: list[str] = []
     emitted = 0  # chars of repaired reply already yielded as chunks
 
@@ -214,75 +245,81 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
 
     err_parts: list[str] = []
     err_line = ""
+    stream_error: Exception | None = None
+    open_streams = {"chunk", "activity"}
     last_output = last_heartbeat = time.monotonic()
     try:
-        while sel.get_map():
+        while open_streams:
             if time.monotonic() - started > timeout:
                 proc.kill()
                 log("copilot", f"streaming run timed out after "
                                f"{time.monotonic()-started:.1f}s")
                 raise subprocess.TimeoutExpired(cmd, timeout)
-            events = sel.select(timeout=0.5)
-            now = time.monotonic()
-            if not events:
+            try:
+                kind, data = events.get(timeout=0.5)
+            except queue.Empty:
+                now = time.monotonic()
                 if now - last_output >= 5 and now - last_heartbeat >= 5:
                     last_heartbeat = now
                     yield {"type": "activity",
                            "text": f"Working… {now-started:.0f}s"}
-                if proc.poll() is not None and not sel.get_map():
-                    break
                 continue
-            for key, _mask in events:
-                kind = key.data
-                try:
-                    data = os.read(key.fileobj.fileno(), 4096)
-                except BlockingIOError:
-                    continue
-                if not data:  # EOF on this stream
-                    sel.unregister(key.fileobj)
-                    tail = decoders[kind].decode(b"", final=True)
-                    if kind == "chunk":
-                        out_parts.append(tail)
-                        delta = chunk_delta(final=True)
-                        if delta:
-                            yield {"type": "chunk", "text": delta}
-                    elif kind == "activity" and (err_line + tail).strip():
-                        err_parts.append(err_line + tail)
-                        yield {"type": "activity",
-                               "text": repair_mojibake(
-                                   (err_line + tail).strip())}
-                        err_line = ""
-                    continue
-                last_output = time.monotonic()
-                text = decoders[kind].decode(data)
-                if not text:
-                    continue
+            if kind == "error":
+                failed_kind, exc = data
+                log("copilot", f"streaming {failed_kind} reader error: {exc}")
+                if failed_kind == "chunk" and stream_error is None:
+                    stream_error = exc
+                continue
+            if data is None:  # EOF on this stream
+                open_streams.discard(kind)
+                tail = decoders[kind].decode(b"", final=True)
                 if kind == "chunk":
-                    out_parts.append(text)
-                    delta = chunk_delta()
+                    out_parts.append(tail)
+                    delta = chunk_delta(final=True)
                     if delta:
                         yield {"type": "chunk", "text": delta}
-                else:
-                    err_line += text
-                    while "\n" in err_line:
-                        line, err_line = err_line.split("\n", 1)
-                        if line.strip():
-                            err_parts.append(line)
-                            yield {"type": "activity",
-                                   "text": repair_mojibake(line.strip())}
+                elif kind == "activity" and (err_line + tail).strip():
+                    err_parts.append(err_line + tail)
+                    yield {"type": "activity",
+                           "text": repair_mojibake(
+                               (err_line + tail).strip())}
+                    err_line = ""
+                continue
+            last_output = time.monotonic()
+            text = decoders[kind].decode(data)
+            if not text:
+                continue
+            if kind == "chunk":
+                out_parts.append(text)
+                delta = chunk_delta()
+                if delta:
+                    yield {"type": "chunk", "text": delta}
+            else:
+                err_line += text
+                while "\n" in err_line:
+                    line, err_line = err_line.split("\n", 1)
+                    if line.strip():
+                        err_parts.append(line)
+                        yield {"type": "activity",
+                               "text": repair_mojibake(line.strip())}
     finally:
-        sel.close()
         if proc.poll() is None:
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+            proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        for reader in readers:
+            reader.join(timeout=2)
         for stream in (proc.stdout, proc.stderr):
             try:
                 stream.close()
             except Exception:  # noqa: BLE001
                 pass
+    if stream_error is not None and not "".join(out_parts).strip():
+        # Nothing usable arrived: let the caller fall back to run().
+        raise stream_error
     code = proc.returncode or 0
     out = repair_mojibake("".join(out_parts).strip())
     if not out:

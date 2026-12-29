@@ -901,13 +901,16 @@ async function submit(){
         stream.finish(r.reply||'Rohost returned an empty reply. '+
           'Check Settings: is Copilot linked?');
       }catch(e2){
-        stream.fail('Something went wrong reaching Rohost: '+e2);
+        stream.fail('Something went wrong reaching Rohost. '
+          +'Your message may not have been saved — '
+          +'check that Rohost is still running, then retry.');
       }
     }else{
       stream.fail((e&&e.name==='AbortError')
         ? 'That took too long and timed out. Copilot may not be linked '+
           'yet — open Settings and use "Link Copilot", then try again.'
-        : 'Something went wrong reaching Rohost: '+e);
+        : 'Something went wrong reaching Rohost. '+
+          'Your message was saved — reload to see the conversation.');
     }
   }
   $('send').disabled=false;q.focus();scroll();refresh();loadChats();
@@ -932,7 +935,7 @@ $('file').onchange=async e=>{
     stopTyping(wait);
     wait.textContent='Saved "'+f.name+'" to your local workspace. '+
       'Ask me anything about it.';
-  }catch(err){stopTyping(wait);wait.textContent='Upload failed: '+err}
+  }catch(err){stopTyping(wait);wait.textContent='Upload failed — please try again.'}
   finishChips(upChip);saveNotice('assistant',wait.textContent);
   e.target.value='';scroll();
 };
@@ -1421,6 +1424,11 @@ def state_payload(store: Store) -> dict:
             "notifications": store.notification_list(10)}
 
 
+CLEAN_ERROR = ("Something went wrong while Copilot was working on that. "
+               "Your message was saved — please try again. If it keeps "
+               "happening, check Settings: is Copilot linked?")
+
+
 def _reply_events(store: Store, text: str):
     """Yield activity/chunk events, ending with a done event whose text
     is the authoritative full reply. Never raises: errors become the
@@ -1454,11 +1462,39 @@ def _reply_events(store: Store, text: str):
             yield {"type": "done", "code": code, "text": out}
             return
         done = None
-        for event in copilot.run_stream(text, memories, goals):
-            if event["type"] == "done":
-                done = event
-            else:
-                yield event
+        partial: list[str] = []
+        try:
+            for event in copilot.run_stream(text, memories, goals):
+                if event["type"] == "done":
+                    done = event
+                else:
+                    if event["type"] == "chunk":
+                        partial.append(event["text"])
+                    yield event
+        except subprocess.TimeoutExpired:
+            raise
+        except Exception as e:  # noqa: BLE001
+            if partial:
+                # Reply already typing: keep it, note the interruption
+                # cleanly instead of replacing it with a raw error.
+                log("chat", f"stream interrupted after "
+                            f"{len(''.join(partial))} chars: {e}")
+                out = ("".join(partial).rstrip() +
+                       "\n\n[The reply was interrupted — please ask "
+                       "again if it looks incomplete.]")
+                yield {"type": "done", "code": 1, "text": out}
+                return
+            # Streaming failed before any reply text (e.g. the old
+            # Windows pipe crash): fall back to a plain non-stream run
+            # rather than showing the raw error.
+            log("chat", f"stream failed before any chunk ({e}); "
+                        f"falling back to non-stream run")
+            yield {"type": "activity",
+                   "text": "Streaming unavailable — retrying…"}
+            code, out = copilot.run(text, memories, goals)
+            if out:
+                yield {"type": "chunk", "text": out}
+            done = {"code": code, "text": out}
         code, out = (done or {}).get("code", 1), (done or {}).get("text", "")
     except subprocess.TimeoutExpired:
         log("chat", "ask timed out")
@@ -1470,9 +1506,8 @@ def _reply_events(store: Store, text: str):
         return
     except Exception as e:  # noqa: BLE001
         log("chat", f"ask error: {e}")
-        reply = f"Something went wrong: {e}"
-        yield {"type": "chunk", "text": reply}
-        yield {"type": "done", "code": 1, "text": reply}
+        yield {"type": "chunk", "text": CLEAN_ERROR}
+        yield {"type": "done", "code": 1, "text": CLEAN_ERROR}
         return
     if not (out or "").strip():
         log("chat", f"empty reply (exit {code})")
@@ -1522,7 +1557,7 @@ def chat_ask_stream(store: Store, text: str, conversation_id=None):
                 yield event
     except Exception as e:  # noqa: BLE001 — errors are saved too
         log("chat", f"ask error: {e}")
-        reply = f"Something went wrong: {e}"
+        reply = CLEAN_ERROR
         yield {"type": "chunk", "text": reply}
     store.conversation_add_message(cid, "assistant", reply)
     saved = store.conversation_get(cid) or {}
@@ -1683,7 +1718,8 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                         store, data.get("text", ""),
                         data.get("conversation_id"))
                 except Exception as e:  # noqa: BLE001
-                    reply, cid = f"Something went wrong: {e}", None
+                    log("chat", f"ask error: {e}")
+                    reply, cid = CLEAN_ERROR, None
                 chat = store.conversation_get(cid) if cid else None
                 self._json({"reply": reply, "conversation_id": cid,
                             "chat": ({k: chat[k] for k in

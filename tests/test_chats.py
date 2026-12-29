@@ -86,18 +86,48 @@ class ChatHistoryTest(unittest.TestCase):
         self.assertNotEqual(new_id, 424242)
         self.assertIsNotNone(self.store.conversation_get(new_id))
 
-    def test_ask_error_is_saved(self):
+    def test_stream_failure_falls_back_to_non_stream_run(self):
+        # e.g. the Windows pipe crash: streaming dies before any chunk,
+        # so the plain run() answers instead of a raw error showing.
         def boom(*_args, **_kwargs):
-            raise RuntimeError("brain exploded")
+            raise OSError(10038, "An operation was attempted on "
+                                 "something that is not a socket")
+            yield  # pragma: no cover - makes boom a generator
         with mock.patch.object(webui, "quick_reply", return_value=None), \
                 mock.patch.object(webui.copilot, "copilot_available",
                                   return_value=True), \
-                mock.patch.object(webui.copilot, "run_stream", boom):
-            reply, cid = webui.chat_ask(self.store, "do the thing")
-        self.assertIn("brain exploded", reply)
+                mock.patch.object(webui.copilot, "run_stream", boom), \
+                mock.patch.object(webui.copilot, "run",
+                                  return_value=(0, "Fallback reply")) as run:
+            events = list(webui.chat_ask_stream(self.store, "do the thing"))
+        run.assert_called_once()
+        self.assertEqual(events[-1]["reply"], "Fallback reply")
+        self.assertTrue(any(e["type"] == "activity" and
+                            "retrying" in e["text"] for e in events))
+        cid = events[-1]["conversation_id"]
         messages = self.store.conversation_get(cid)["messages"]
         self.assertEqual(messages[0]["text"], "do the thing")
-        self.assertIn("brain exploded", messages[1]["text"])
+        self.assertEqual(messages[1]["text"], "Fallback reply")
+
+    def test_ask_error_is_clean_and_saved(self):
+        def boom(*_args, **_kwargs):
+            raise OSError(10038, "An operation was attempted on "
+                                 "something that is not a socket")
+            yield  # pragma: no cover - makes boom a generator
+        with mock.patch.object(webui, "quick_reply", return_value=None), \
+                mock.patch.object(webui.copilot, "copilot_available",
+                                  return_value=True), \
+                mock.patch.object(webui.copilot, "run_stream", boom), \
+                mock.patch.object(webui.copilot, "run",
+                                  side_effect=RuntimeError("brain exploded")):
+            reply, cid = webui.chat_ask(self.store, "do the thing")
+        # user sees a clean message, never the raw OS error
+        self.assertIn("Something went wrong", reply)
+        self.assertNotIn("10038", reply)
+        self.assertNotIn("brain exploded", reply)
+        messages = self.store.conversation_get(cid)["messages"]
+        self.assertEqual(messages[0]["text"], "do the thing")
+        self.assertEqual(messages[1]["text"], reply)
 
 
 class StreamingTest(unittest.TestCase):
