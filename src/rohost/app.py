@@ -11,9 +11,9 @@ import threading
 
 
 def run_app(port: int = 8765) -> int:
-    from .webui import serve
+    from .webui import serve_ui as serve
     server_thread = threading.Thread(
-        target=serve, kwargs={"port": port, "open_browser": False},
+        target=serve, kwargs={"port": port},
         daemon=True)
     server_thread.start()
     try:
