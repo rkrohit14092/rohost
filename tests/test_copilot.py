@@ -87,9 +87,9 @@ class CopilotTest(unittest.TestCase):
         prompt = copilot.build_prompt(
             "plan my day",
             [{"text": "Lives in Springfield"}],
-            [{"title": "Switch jobs", "detail": "above 25 LPA"}])
+            [{"title": "Plan a trip", "detail": "book flights and hotels"}])
         self.assertIn("Lives in Springfield", prompt)
-        self.assertIn("Switch jobs", prompt)
+        self.assertIn("Plan a trip", prompt)
         self.assertIn("plan my day", prompt)
         self.assertIn("Ask before", prompt)
 

@@ -30,12 +30,12 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(any("Springfield" in p.read_text() for p in daily))
 
     def test_goal_workspace_and_people(self):
-        ws = goal_workspace("Switch Jobs!", "above 25 LPA", self.base)
+        ws = goal_workspace("Plan a Trip!", "book flights and hotels", self.base)
         self.assertTrue((ws / "GOAL.md").exists())
         self.assertTrue((ws / "files").is_dir())
-        p = person_add("Kapil Meshram", "Agoda manager", self.base)
+        p = person_add("Sam Example", "travel manager", self.base)
         self.assertTrue(p.exists())
-        self.assertIn("Kapil", (self.base / "memory/people/INDEX.md").read_text())
+        self.assertIn("Sam", (self.base / "memory/people/INDEX.md").read_text())
 
     def test_backup_git_commits_home(self):
         init_layout(self.base)

@@ -15,9 +15,9 @@ class WebUiTest(unittest.TestCase):
         # a literal newline inside a JS string kills the whole script
         self.assertNotIn("join('" + chr(10) + "')", PAGE)
         store = Store(Path(tempfile.mkdtemp()) / "t.db")
-        store.goal_add("Switch jobs")
+        store.goal_add("Plan a trip")
         payload = state_payload(store)
-        self.assertEqual(payload["goals"][0]["title"], "Switch jobs")
+        self.assertEqual(payload["goals"][0]["title"], "Plan a trip")
 
     def test_copilot_link_pill(self):
         # always-visible pill in sidebar and header, polled every 15s

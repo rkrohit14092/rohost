@@ -20,8 +20,8 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(len(self.store.recall()), 2)
 
     def test_goals(self):
-        gid = self.store.goal_add("Switch jobs", "above 25 LPA")
-        self.assertEqual(self.store.goal_list()[0]["title"], "Switch jobs")
+        gid = self.store.goal_add("Plan a trip", "book flights and hotels")
+        self.assertEqual(self.store.goal_list()[0]["title"], "Plan a trip")
         self.assertTrue(self.store.goal_done(gid))
         self.assertEqual(self.store.goal_list(), [])
 
