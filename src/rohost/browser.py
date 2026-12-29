@@ -131,6 +131,7 @@ _state = {
     "error": "",
     "actions": [],         # [{time, action, detail}], newest last
     "screenshot_error": "",
+    "last_url": "",        # page before auto-close (follow-ups reopen it)
 }
 
 
@@ -222,8 +223,15 @@ def last_url() -> str:
     """Last page the browser showed, across processes ("" if none).
 
     Follow-up turns ("any comment on that?") reopen this page
-    instead of answering from memory or claiming no browser."""
-    return _current_url()
+    instead of answering from memory or claiming no browser.
+    Survives the auto-close after a task (close_browser keeps it
+    in last_url while clearing the live page state)."""
+    url = _current_url()
+    if url:
+        return url
+    with _lock:
+        url = _valid_url(_state.get("last_url"))
+    return url or _valid_url(_disk_state().get("last_url"))
 
 
 def _adopt_disk_state() -> None:
@@ -252,7 +260,7 @@ def state() -> dict:
     disk = _disk_state()
     if disk and disk.get("pid") != os.getpid():
         for key in ("active", "headed", "url", "title", "error",
-                    "actions"):
+                    "actions", "last_url"):
             if key in disk:
                 snap[key] = disk[key]
         snap["takeover"] = snap["takeover"] or disk.get(
@@ -401,11 +409,41 @@ def _check_release_request() -> bool:
     return True
 
 
+_capture_pending = threading.Event()
+_last_live_capture = 0.0
+
+
+def _maybe_live_capture() -> None:
+    """Queue a panel screenshot ~1x/sec while a page is open, so
+    the live browser panel actually moves (navigation, typing,
+    takeover) instead of only refreshing after each action.
+    One pending capture max — never piles up behind a long job."""
+    global _last_live_capture
+    if _ctx is None or _page is None or not _state["active"]:
+        return
+    now = time.time()
+    if now - _last_live_capture < 1.0 or _capture_pending.is_set():
+        return
+    _last_live_capture = now
+    _capture_pending.set()
+
+    def job():
+        try:
+            if _page is not None:
+                _refresh_page_info()
+                _capture(_page, quiet=True, wait_ms=0)
+        finally:
+            _capture_pending.clear()
+
+    _jobs.put((job, threading.Event(), {}))
+
+
 def _monitor_loop() -> None:
     while True:
         time.sleep(0.5)
         try:
             _check_release_request()
+            _maybe_live_capture()
         except Exception:  # noqa: BLE001 — monitor must survive
             pass
 
@@ -494,23 +532,27 @@ def _refresh_page_info() -> None:
         pass
 
 
-def _capture(page) -> None:
+def _capture(page, quiet: bool = False, wait_ms: int = 250) -> None:
     """Worker thread: screenshot for the live panel, with logging.
 
     Written to <home>/browser-shot.png — the same home the UI
     process reads (ROHOST_HOME is pinned in the MCP registration),
-    so the panel can show MCP-process browsing.
+    so the panel can show MCP-process browsing. quiet=True is the
+    1s live-panel capture: no per-frame log spam.
     """
     try:
-        page.wait_for_timeout(250)  # let first paint land
+        if wait_ms:
+            page.wait_for_timeout(wait_ms)  # let first paint land
         data = page.screenshot()
         _shot_file().write_bytes(data)
         _set(screenshot_error="")
-        log("browser", f"screenshot captured ({len(data)} bytes) "
-                       f"-> {_shot_file()}")
+        if not quiet:
+            log("browser", f"screenshot captured ({len(data)} bytes) "
+                           f"-> {_shot_file()}")
     except Exception as e:  # noqa: BLE001 — panel aid, but say why
         _set(screenshot_error=str(e))
-        log("browser", f"screenshot capture FAILED: {e}")
+        if not quiet:
+            log("browser", f"screenshot capture FAILED: {e}")
 
 
 def _has_password_field(page) -> bool:
@@ -748,7 +790,8 @@ def browse(url: str, action: str = "open", selector: str = "",
 
     action: open | click | type | press-enter
     click/type require confirm=True (user approved this exact action).
-    The session stays open afterwards for the live UI panel.
+    The session stays open during the task for the live UI panel;
+    the UI closes it (close_browser) once the task is done.
     """
     from urllib.parse import urlparse as _up
     if _up(url or "").scheme not in ("http", "https"):
@@ -876,6 +919,40 @@ def set_takeover(on: bool) -> dict:
     except Exception as e:  # noqa: BLE001
         _set(error=str(e), takeover=False)
         _record("error", f"takeover change failed: {e}")
+    return state()
+
+
+def close_browser(reason: str = "task done") -> dict:
+    """Close the browser page/context and clear the panel state.
+
+    Called by the UI when a command finishes: the browser tab does
+    not linger after the work is done. The persistent profile
+    (logins/session cookies) is kept, and last_url is remembered
+    so follow-ups ("any comment on that?") can reopen the page.
+    Never closes while the user has taken over — they may be
+    mid-login in the headed window.
+    """
+    if _state["takeover"] or _disk_takeover():
+        log("browser", "auto-close skipped: user has taken over")
+        return state()
+    prev_url = last_url()
+    if _ctx is not None:
+        try:
+            _submit(_close_locked, timeout=20)
+        except Exception as e:  # noqa: BLE001 — clear state anyway
+            log("browser", f"auto-close failed: {e}")
+    else:
+        # Browsing ran in the MCP process: ask it to close.
+        _request_release(timeout=10)
+    try:
+        _shot_file().unlink(missing_ok=True)
+    except OSError:
+        pass
+    _set(active=False, headed=False, takeover=False, url="",
+         title="", error="", screenshot_error="",
+         last_url=prev_url)
+    log("browser", f"browser closed ({reason}); profile/session kept"
+                   + (f", last page {prev_url}" if prev_url else ""))
     return state()
 
 

@@ -207,6 +207,53 @@ class TakeoverUrlTest(unittest.TestCase):
         self.assertIsNone(browser._ctx)
 
 
+class CloseBrowserTest(unittest.TestCase):
+    """Task done -> browser tab closes, panel state cleared,
+    profile/session + last_url kept for follow-ups."""
+
+    URL = "https://bitbucket.example.com/pull-requests"
+
+    def setUp(self):
+        browser._pw = browser._ctx = browser._page = None
+        browser._set(url="", title="", active=False, headed=False,
+                     takeover=False, error="", actions=[],
+                     last_url="")
+
+    def tearDown(self):
+        browser._pw = browser._ctx = browser._page = None
+        browser._set(url="", title="", active=False, headed=False,
+                     takeover=False, error="", actions=[],
+                     last_url="")
+
+    def test_close_own_context_clears_state_keeps_last_url(self):
+        page = _FakePage()
+        page.url = self.URL
+        ctx = _FakeCtx(page)
+        browser._ctx, browser._page = ctx, page
+        browser._shot_file().write_bytes(b"png")
+        browser._set(url=self.URL, title="PRs", active=True,
+                     headed=False)
+        s = browser.close_browser()
+        self.assertTrue(ctx.closed)
+        self.assertFalse(s["active"])
+        self.assertEqual(s["url"], "")
+        self.assertEqual(s["title"], "")
+        self.assertFalse(browser._shot_file().exists())
+        # follow-ups can still reopen the page
+        self.assertEqual(browser.last_url(), self.URL)
+
+    def test_close_never_yanks_takeover(self):
+        page = _FakePage()
+        page.url = self.URL
+        ctx = _FakeCtx(page)
+        browser._ctx, browser._page = ctx, page
+        browser._set(url=self.URL, active=True, headed=True,
+                     takeover=True)
+        s = browser.close_browser()
+        self.assertFalse(ctx.closed)
+        self.assertTrue(s["takeover"])
+
+
 class DefaultDepsTest(unittest.TestCase):
     def test_browser_and_vault_are_default_dependencies(self):
         from pathlib import Path

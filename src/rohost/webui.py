@@ -137,14 +137,24 @@ body.working .mascot{animation:mascot-working .9s ease-in-out infinite;
 @keyframes mascot-wiggle{0%,100%{transform:rotate(0)}
   25%{transform:rotate(-6deg) scale(1.05)}
   75%{transform:rotate(6deg) scale(1.05)}}
-/* thinking state: small round mascot avatar floating top-center.
-   Animates while working (body.working mascot rules above) with a soft
-   ring pulse; no activity text, tiny label on hover only. */
-#thinking-avatar{position:fixed;top:14px;left:50%;z-index:55;width:46px;
-  height:46px;border-radius:50%;display:grid;place-items:center;
+/* thinking state: round mascot avatar floating top-center.
+   Idle 54px; while a command runs it grows to exactly double
+   (108px) with a live status pill below it ("Thinking…",
+   "Opening page…", "Running tests…"). */
+#thinking-avatar{position:fixed;top:14px;left:50%;z-index:55;width:54px;
+  height:54px;border-radius:50%;display:grid;place-items:center;
   background:var(--surface2);color:var(--text);border:1px solid var(--border);
   box-shadow:var(--shadow);transform:translateX(-50%);
-  transition:width .25s var(--ease),height .25s var(--ease)}
+  transition:width .35s var(--ease),height .35s var(--ease)}
+.mascot-status{position:absolute;top:calc(100% + 10px);left:50%;
+  transform:translate(-50%,-4px);background:var(--surface2);
+  color:var(--text);border:1px solid var(--border);border-radius:99px;
+  padding:5px 14px;font-size:13px;font-weight:600;white-space:nowrap;
+  box-shadow:var(--shadow);opacity:0;visibility:hidden;transition:.2s;
+  pointer-events:none;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+body.working .mascot-status,body.celebrating .mascot-status,
+#thinking-avatar.waiting .mascot-status{opacity:1;visibility:visible;
+  transform:translate(-50%,0)}
 #thinking-avatar .mascot{width:100%;height:100%}
 .mascot-layer{position:absolute;inset:0;opacity:0;transition:opacity .35s ease}
 .mascot-layer.on{opacity:1}
@@ -155,8 +165,12 @@ body.working .mascot{animation:mascot-working .9s ease-in-out infinite;
 .mascot-badge[hidden]{display:none}
 #thinking-avatar::before{content:"";position:absolute;inset:-1px;
   border-radius:50%;border:2px solid var(--muted);opacity:0;pointer-events:none}
-body.working #thinking-avatar{width:54px;height:54px}
+body.working #thinking-avatar,body.celebrating #thinking-avatar,
+#thinking-avatar.waiting{width:108px;height:108px}
 body.working #thinking-avatar::before{animation:ring-pulse 1.6s ease-out infinite}
+body.working #thinking-avatar:hover::after,
+body.celebrating #thinking-avatar:hover::after,
+#thinking-avatar.waiting:hover::after{opacity:0;visibility:hidden}
 @keyframes ring-pulse{0%{transform:scale(1);opacity:.55}
   100%{transform:scale(1.45);opacity:0}}
 #thinking-avatar::after{content:attr(data-tip);position:absolute;
@@ -573,7 +587,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;
 img,svg,video{max-width:100%}
 @media(max-width:760px){.msg-col,.stream-wrap{max-width:min(88%,100%)}}
 </style></head><body>
-<div id="thinking-avatar" data-tip="Rohost" role="status" aria-label="Rohost"><img class="logo-mark mascot m-bob mascot-layer on" id="mascot-front" src="/logo.png" alt="" aria-hidden="true"><img class="logo-mark mascot m-bob mascot-layer" id="mascot-back" src="/logo.png" alt="" aria-hidden="true"><span class="mascot-badge" id="mascot-badge" hidden></span></div>
+<div id="thinking-avatar" data-tip="Rohost" role="status" aria-label="Rohost"><img class="logo-mark mascot m-bob mascot-layer on" id="mascot-front" src="/logo.png" alt="" aria-hidden="true"><img class="logo-mark mascot m-bob mascot-layer" id="mascot-back" src="/logo.png" alt="" aria-hidden="true"><span class="mascot-badge" id="mascot-badge" hidden></span><span class="mascot-status" id="mascot-status" aria-live="polite"></span></div>
 
 <aside id="sidebar">
   <div class="brand"><div class="avatar"><img class="logo-mark mascot m-bob" src="/logo.png" alt="" aria-hidden="true"></div>
@@ -1165,9 +1179,9 @@ function revealCopy(msg){
       makeCopyBtn(()=>msg.dataset.copyText??msg.textContent));
   }
 }
-/* thinking state: body.working animates the top-center mascot avatar
-   (faster bob, spinning spark, ring pulse). Activity text stays in the
-   small chips in the chat stream, never on the avatar. */
+/* thinking state: body.working grows the top-center mascot avatar
+   to double size (54px idle -> 108px); the pill below it shows the
+   live activity ("Thinking…", "Opening page…", "Running tests…"). */
 /* mascot variants per task: idle logo, thinking, browsing, coding,
    success (3s after done); approval waiting = thinking + badge */
 const MASCOT_STATES={idle:'/logo.png',thinking:'/mascot/thinking.png',
@@ -1176,6 +1190,16 @@ const MASCOT_STATES={idle:'/logo.png',thinking:'/mascot/thinking.png',
 Object.values(MASCOT_STATES).forEach(src=>{const i=new Image();i.src=src});
 let workingCount=0,activityState='thinking',approvalWaiting=0;
 let mascotState='idle',successUntil=0,successTimer=null;
+let statusLabel='Thinking',browserUsedInTask=false;
+const STATUS_TEXT={'Opening browser':'Opening page…',
+  'Waiting for your approval':'Waiting for approval…'};
+function setStatus(label){
+  if(label)statusLabel=label;
+  const el=document.getElementById('mascot-status');
+  if(!el)return;
+  el.textContent=approvalWaiting>0?'Waiting for approval…'
+    :(STATUS_TEXT[statusLabel]||(statusLabel+'…'));
+}
 function paintMascot(state){
   if(state===mascotState)return;mascotState=state;
   const front=document.getElementById('mascot-front'),
@@ -1197,13 +1221,18 @@ function refreshMascot(){
   else paintMascot('idle');
 }
 function setApprovalWaiting(n){
-  approvalWaiting=Math.max(0,n||0);refreshMascot();
+  approvalWaiting=Math.max(0,n||0);
+  document.getElementById('thinking-avatar')
+    .classList.toggle('waiting',approvalWaiting>0);
+  setStatus();refreshMascot();
 }
 function mascotForChip(icon,label){
+  if(icon==='browser')browserUsedInTask=true;
   if(icon==='browser'||label==='Researching')activityState='browsing';
   else if(['test','file','run','upload'].includes(icon))
     activityState='coding';
   else if(label)activityState='thinking';
+  if(label)setStatus(label);
   refreshMascot();
 }
 function setWorking(on,ok){
@@ -1215,11 +1244,20 @@ function setWorking(on,ok){
     avatar.dataset.tip=active?'Rohost is working…':'Rohost';
     avatar.setAttribute('aria-label',active?'Rohost is working':'Rohost');
   }
-  if(on){activityState='thinking';successUntil=0}
+  if(on){activityState='thinking';successUntil=0;
+    document.body.classList.remove('celebrating');
+    clearTimeout(successTimer);setStatus('Thinking');}
   else if(!active&&ok!==false){
-    successUntil=Date.now()+3000;clearTimeout(successTimer);
-    successTimer=setTimeout(refreshMascot,3050);
-  }
+    /* success mascot + "Done ✓" pill briefly, avatar stays big */
+    successUntil=Date.now()+3000;
+    document.body.classList.add('celebrating');
+    const el=document.getElementById('mascot-status');
+    if(el&&!approvalWaiting)el.textContent='Done ✓';
+    clearTimeout(successTimer);
+    successTimer=setTimeout(()=>{
+      document.body.classList.remove('celebrating');refreshMascot();
+    },3050);
+  }else if(!active)document.body.classList.remove('celebrating');
   refreshMascot();
 }
 function addTyping(){
@@ -1364,7 +1402,7 @@ function addStreamingMsg(){
 }
 async function submit(){
   const text=q.value.trim();if(!text||submitting)return;
-  submitting=true;
+  submitting=true;browserUsedInTask=false;
   q.value='';q.style.height='auto';$('send').disabled=true;
   addMsg(text,'me');
   const stream=addStreamingMsg();
@@ -1431,6 +1469,7 @@ async function submit(){
           'Your message was saved — reload to see the conversation.');
     }
   }
+  closeBrowserAfterTask();
   submitting=false;
   $('send').disabled=false;q.focus();scroll();refresh();loadChats();
 }
@@ -1774,11 +1813,26 @@ $('home-save').onclick=async()=>{
   $('home-save').disabled=false;
 };
 try{loadSettings()}catch(e){console.error(e)}
-/* live browser panel */
+/* live browser panel: screenshot/state every 1s while active
+   (backend captures a fresh frame each second), slower when idle.
+   Auto-opens when browsing starts; when the task is done the
+   browser tab is closed and the panel collapses. */
 let browserOpen=false,browserTimer=null,shotUrl=null,browserSeen=null;
-let browserClosedFor=null;
+let browserClosedFor=null,browserWasActive=false,browserTakeover=false;
+async function closeBrowserAfterTask(){
+  if(!browserUsedInTask&&!browserWasActive)return;
+  browserUsedInTask=false;
+  if(browserTakeover)return;  /* user is driving; never yank it away */
+  setTimeout(async()=>{  /* final page visible briefly, then closes */
+    if(browserTakeover||workingCount>0)return;
+    try{await fetch('/api/browser/close',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:'{}'})}catch(e){}
+    setBrowserPanel(false);browserState();
+  },800);
+}
 function renderBrowser(s){
   const live=s.active||s.takeover;
+  browserTakeover=!!s.takeover;
   $('browser-dot').className='dot '+(live?'':'off');
   $('bp-dot').className='dot '+(live?'':'off');
   $('bp-title').textContent=s.takeover?'You have taken over':
@@ -1812,7 +1866,16 @@ function renderBrowser(s){
     const a=acts[acts.length-1];
     addActivityChip(a.action+' '+(a.detail||''),true);
     /* browser activity started: show the live panel */
-    if(!browserOpen&&browserClosedFor!==sig)setBrowserPanel(true);}
+    if(live&&!browserOpen&&browserClosedFor!==sig)setBrowserPanel(true);}
+  if(live&&!browserWasActive&&!browserOpen&&browserClosedFor===null)
+    setBrowserPanel(true);
+  /* task done / browser closed: panel collapses on its own */
+  if(!live&&browserWasActive&&browserOpen){
+    setBrowserPanel(false);
+    $('bp-img').style.display='none';
+    $('bp-placeholder').style.display='block';
+  }
+  browserWasActive=live;
   const rows=acts.slice().reverse();
   $('bp-entries').innerHTML=rows.length?rows.map(a=>
     '<div class="bp-entry"><time>'+esc(a.time)+'</time>'+
@@ -1843,7 +1906,8 @@ function setBrowserPanel(open){
   $('browser-toggle').setAttribute('aria-expanded',open?'true':'false');
   if(browserTimer){clearInterval(browserTimer);browserTimer=null}
   if(open){browserState();browserShot();
-    browserTimer=setInterval(()=>{browserState();browserShot()},2000)}
+    /* live: fresh frame + state every 1s while panel is open */
+    browserTimer=setInterval(()=>{browserState();browserShot()},1000)}
 }
 $('browser-toggle').onclick=()=>setBrowserPanel(!browserOpen);
 $('browser-close').onclick=()=>{browserClosedFor=browserSeen;setBrowserPanel(false)};
@@ -1861,7 +1925,8 @@ async function setTakeover(on){
 $('bp-takeover').onclick=()=>setTakeover(true);
 $('bp-handback').onclick=()=>setTakeover(false);
 try{browserState()}catch(e){console.error(e)}
-setInterval(()=>{if(!browserOpen)browserState()},2000);
+/* closed panel: poll state 1s so browsing auto-opens promptly */
+setInterval(()=>{if(!browserOpen)browserState()},1000);
 /* sleek tooltips: native title -> custom pill tooltip on chrome */
 try{document.querySelectorAll(
   '#sidebar [title],header [title],.composer [title],'+
@@ -2860,6 +2925,13 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                 log("browser", "takeover requested" if on
                     else "hand-back requested")
                 self._send(json.dumps(set_takeover(on)).encode("utf-8"),
+                           "application/json; charset=utf-8")
+            elif path == "/api/browser/close":
+                # Task finished: close the browser tab/page and
+                # clear panel state (profile/session kept).
+                from .browser import close_browser
+                log("browser", "close requested (task done)")
+                self._send(json.dumps(close_browser()).encode("utf-8"),
                            "application/json; charset=utf-8")
             elif path == "/api/signin":
                 # Secure credential card submit. Localhost only (the

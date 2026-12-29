@@ -342,16 +342,27 @@ body.working .mascot{animation:mascot-working .9s ease-in-out infinite;
   padding:11px 13px;font-size:16px;box-sizing:border-box}
 .signin-error{color:var(--danger);white-space:pre-wrap}
 
-/* thinking state: small round mascot avatar floating top-center.
-   Idle it sits quietly; while working it grows a touch, the mascot
-   bobs faster with a glow (body.working rules above) and a soft ring
-   pulses. No activity text on it — hover shows a tiny label only. */
+/* thinking state: round mascot avatar floating top-center.
+   Idle it sits quietly at 54px; while a command runs it grows to
+   exactly double (108px), bobs faster with a glow, a soft ring
+   pulses, and a live status pill below it says what is happening
+   ("Thinking…", "Opening page…", "Running tests…"). */
 #thinking-avatar{position:fixed;top:14px;left:50%;z-index:55;
-  width:46px;height:46px;border-radius:50%;display:grid;place-items:center;
+  width:54px;height:54px;border-radius:50%;display:grid;place-items:center;
   background:var(--surface2);color:var(--text);
   border:1px solid var(--border);box-shadow:var(--shadow);
-  transform:translateX(-50%);transition:width .25s var(--ease),
-  height .25s var(--ease),background .25s}
+  transform:translateX(-50%);transition:width .35s var(--ease),
+  height .35s var(--ease),background .25s}
+.mascot-status{position:absolute;top:calc(100% + 10px);left:50%;
+  transform:translate(-50%,-4px);background:var(--surface2);
+  color:var(--text);border:1px solid var(--border);border-radius:99px;
+  padding:5px 14px;font-size:13px;font-weight:600;white-space:nowrap;
+  box-shadow:var(--shadow);opacity:0;visibility:hidden;
+  transition:.2s;pointer-events:none;max-width:92vw;
+  overflow:hidden;text-overflow:ellipsis}
+body.working .mascot-status,body.celebrating .mascot-status,
+#thinking-avatar.waiting .mascot-status{opacity:1;visibility:visible;
+  transform:translate(-50%,0)}
 .thinking-mascot{width:100%;height:100%;display:grid;place-items:center}
 .thinking-mascot{position:relative}
 .thinking-mascot .mascot{width:100%;height:100%}
@@ -365,8 +376,12 @@ body.working .mascot{animation:mascot-working .9s ease-in-out infinite;
 #thinking-avatar::before{content:"";position:absolute;inset:-1px;
   border-radius:50%;border:2px solid var(--muted);opacity:0;
   pointer-events:none}
-body.working #thinking-avatar{width:54px;height:54px}
+body.working #thinking-avatar,body.celebrating #thinking-avatar,
+#thinking-avatar.waiting{width:108px;height:108px}
 body.working #thinking-avatar::before{animation:ring-pulse 1.6s ease-out infinite}
+body.working #thinking-avatar:hover::after,
+body.celebrating #thinking-avatar:hover::after,
+#thinking-avatar.waiting:hover::after{opacity:0;visibility:hidden}
 @keyframes ring-pulse{0%{transform:scale(1);opacity:.55}
   100%{transform:scale(1.45);opacity:0}}
 #thinking-avatar::after{content:attr(data-tip);position:absolute;

@@ -204,8 +204,9 @@ if(sb==='expanded')document.documentElement.dataset.sidebar='expanded'}catch(e){
     </div>
   </div></div></section>
 </main>
-<!-- thinking state: small round mascot avatar, top-center.
-     Animates while Rohost works; no activity text (chips carry that). -->
+<!-- thinking state: round mascot avatar, top-center. Idle 54px;
+     while a command runs it grows to double (108px) with a live
+     status pill below it ("Thinking…", "Opening page…", …). -->
 <div id="thinking-avatar" data-tip="Rohost" role="status"
   aria-label="Rohost">
   <div class="thinking-mascot" id="thinking-mascot">
@@ -215,6 +216,7 @@ if(sb==='expanded')document.documentElement.dataset.sidebar='expanded'}catch(e){
       src="/logo.png" alt="" aria-hidden="true">
   </div>
   <span class="mascot-badge" id="mascot-badge" hidden></span>
+  <span class="mascot-status" id="mascot-status" aria-live="polite"></span>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 

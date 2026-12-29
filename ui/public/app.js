@@ -32,9 +32,10 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), 4200);
 }
-/* thinking state: body.working animates the top-center mascot avatar
-   (faster bob, glow, ring pulse). Activity text stays in the
-   small chips in the chat stream, never on the avatar. */
+/* thinking state: body.working grows the top-center mascot avatar
+   to double size (54px idle -> 108px) with faster bob, glow and
+   ring pulse; the pill below it shows the live activity
+   ("Thinking…", "Opening page…", "Running tests…"). */
 /* mascot variants per task: idle logo, thinking, browsing, coding,
    success (3s after done); approval waiting = thinking + badge */
 const MASCOT_STATES = {idle: '/logo.png',
@@ -45,6 +46,19 @@ for (const src of Object.values(MASCOT_STATES)) {
 }
 let workingCount = 0, activityState = 'thinking', approvalWaiting = 0;
 let mascotState = 'idle', successUntil = 0, successTimer = null;
+let statusLabel = 'Thinking';
+let browserUsedInTask = false;  // close browser tab when task ends
+/* live status pill under the avatar; chip labels are the source */
+const STATUS_TEXT = {'Opening browser': 'Opening page…',
+  'Waiting for your approval': 'Waiting for approval…'};
+function setStatus(label) {
+  if (label) statusLabel = label;
+  const el = $('mascot-status');
+  if (!el) return;
+  el.textContent = approvalWaiting > 0
+    ? 'Waiting for approval…'
+    : (STATUS_TEXT[statusLabel] || (statusLabel + '…'));
+}
 function paintMascot(state) {
   if (state === mascotState) return;
   mascotState = state;
@@ -69,16 +83,20 @@ function refreshMascot() {
 }
 function setApprovalWaiting(n) {
   approvalWaiting = Math.max(0, n || 0);
+  $('thinking-avatar').classList.toggle('waiting', approvalWaiting > 0);
+  setStatus();
   refreshMascot();
 }
 function mascotForActivity(activity) {
   const label = chipLabel(activity) || '';
+  if (label === 'Opening browser') browserUsedInTask = true;
   if (label === 'Opening browser' || label === 'Researching')
     activityState = 'browsing';
   else if (['Running tests', 'Working on files', 'Reading files',
             'Running command', 'Saving file'].includes(label))
     activityState = 'coding';
   else if (label) activityState = 'thinking';
+  if (label) setStatus(label);
   refreshMascot();
 }
 function setWorking(on, ok) {
@@ -89,11 +107,24 @@ function setWorking(on, ok) {
   avatar.dataset.tip = active ? 'Rohost is working…' : 'Rohost';
   avatar.setAttribute('aria-label',
     active ? 'Rohost is working' : 'Rohost');
-  if (on) { activityState = 'thinking'; successUntil = 0; }
-  else if (!active && ok !== false) {
-    successUntil = Date.now() + 3000;
+  if (on) {
+    activityState = 'thinking'; successUntil = 0;
+    document.body.classList.remove('celebrating');
     clearTimeout(successTimer);
-    successTimer = setTimeout(refreshMascot, 3050);
+    setStatus('Thinking');
+  } else if (!active && ok !== false) {
+    /* success mascot + "Done ✓" pill briefly, avatar stays big */
+    successUntil = Date.now() + 3000;
+    document.body.classList.add('celebrating');
+    const el = $('mascot-status');
+    if (el && !approvalWaiting) el.textContent = 'Done ✓';
+    clearTimeout(successTimer);
+    successTimer = setTimeout(() => {
+      document.body.classList.remove('celebrating');
+      refreshMascot();
+    }, 3050);
+  } else if (!active) {
+    document.body.classList.remove('celebrating');
   }
   refreshMascot();
 }
@@ -723,6 +754,7 @@ async function submitText(text) {
     return;
   }
   sending = true;
+  browserUsedInTask = false;
   showView('chat');
   addMsg('me', text);
   setWorking(true);
@@ -859,6 +891,7 @@ async function submitText(text) {
   row.appendChild(actions);
   appendOptions(row, options);
   setWorking(false, streamOk);
+  closeBrowserAfterTask();
   sending = false;
   scrollChat();
   loadChats(false);
@@ -904,6 +937,7 @@ $('file').onchange = async () => {
   const f = $('file').files[0];
   if (!f) return;
   setWorking(true);
+  setStatus('Saving file');
   try {
     const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name),
       {method: 'POST', body: f});
@@ -1119,10 +1153,33 @@ $('save-home').onclick = async () => {
   $('save-home').disabled = false;
 };
 
-/* ---------- live browser panel ---------- */
+/* ---------- live browser panel ----------
+   Screenshot/state refresh every 1s while the browser is active
+   (backend captures a fresh frame each second), slower when idle.
+   Auto-opens when browsing starts; when the task is done the
+   browser tab is closed and the panel collapses. */
 let browserOpen = false;
 let browserClosedFor = null;
 let lastBrowserActionCount = 0;
+let browserWasActive = false;
+let browserTakeover = false;
+let browserPollTimer = null;
+function scheduleBrowserPoll(active) {
+  clearTimeout(browserPollTimer);
+  browserPollTimer = setTimeout(refreshBrowser, active ? 1000 : 2500);
+}
+async function closeBrowserAfterTask() {
+  if (!browserUsedInTask && !browserWasActive) return;
+  browserUsedInTask = false;
+  if (browserTakeover) return;  // user is driving; never yank it away
+  /* brief pause so the final page is visible, then tab closes */
+  setTimeout(async () => {
+    if (browserTakeover || workingCount > 0) return;
+    try { await post('/api/browser/close', {}); } catch (e) { /* panel syncs below */ }
+    setBrowserPanel(false);
+    refreshBrowser();
+  }, 800);
+}
 function setBrowserPanel(open) {
   browserOpen = open;
   $('browser-panel').classList.toggle('open', open);
@@ -1140,9 +1197,12 @@ $('browser-close').onclick = () => {
 };
 async function refreshBrowser() {
   let s;
-  try { s = await api('/api/browser/state'); } catch (e) { return; }
-  if (!s || typeof s !== 'object') return;
+  try { s = await api('/api/browser/state'); }
+  catch (e) { scheduleBrowserPoll(false); return; }
+  if (!s || typeof s !== 'object') { scheduleBrowserPoll(false); return; }
   const actions = s.actions || [];
+  browserTakeover = !!s.takeover;
+  const live = !!(s.active || s.takeover);
   $('browser-dot').className = 'dot ' + (s.active ? 'ok' : 'off');
   $('bp-dot').className = 'dot ' + (s.active ? 'ok' : 'off');
   $('bp-title').textContent = s.title || 'No page open yet';
@@ -1163,26 +1223,41 @@ async function refreshBrowser() {
     + (a.detail ? ' — ' + esc(a.detail) : '') + '</div>',
     'No browser actions yet.');
   // auto-open when Rohost starts browsing (unless user just closed it)
+  if (live && !browserWasActive && !browserOpen
+      && browserClosedFor === null) {
+    setBrowserPanel(true);
+  }
   if (actions.length > lastBrowserActionCount) {
-    if (!browserOpen && browserClosedFor === null) {
+    if (live && !browserOpen && browserClosedFor === null) {
       setBrowserPanel(true);
     }
     lastBrowserActionCount = actions.length;
   }
-  if (!s.active && browserClosedFor !== null
+  if (!live && browserClosedFor !== null
       && actions.length === lastBrowserActionCount) {
     browserClosedFor = null;  // browsing stopped; next run may auto-open
   }
-  if (browserOpen && (s.active || s.screenshot_mtime)
-      && s.screenshot_mtime !== window._bpMtime) {
-    window._bpMtime = s.screenshot_mtime;
+  // task done / browser closed: panel collapses on its own
+  if (!live && browserWasActive && browserOpen) {
+    setBrowserPanel(false);
     const img = $('bp-img');
-    img.src = '/api/browser/screenshot?t=' + (s.screenshot_mtime || Date.now());
-    img.onload = () => { img.style.display = '';
-      $('bp-placeholder').style.display = 'none'; };
-    img.onerror = () => { img.style.display = 'none';
-      $('bp-placeholder').style.display = ''; };
+    img.style.display = 'none'; img.removeAttribute('src');
+    $('bp-placeholder').style.display = '';
+    window._bpMtime = null;
   }
+  browserWasActive = live;
+  if (browserOpen && live) {
+    /* live frame every poll (1s): preload, then swap, no flicker */
+    const frame = new Image();
+    frame.onload = () => {
+      const img = $('bp-img');
+      img.src = frame.src; img.style.display = '';
+      $('bp-placeholder').style.display = 'none';
+    };
+    frame.onerror = () => { /* keep last good frame */ };
+    frame.src = '/api/browser/screenshot?t=' + Date.now();
+  }
+  scheduleBrowserPoll(live);
 }
 $('bp-takeover').onclick = async () => {
   const taking = $('bp-takeover').textContent === 'Take over';
@@ -1203,6 +1278,6 @@ loadChats(true);
 syncComposer();
 q.focus();
 setInterval(refreshState, 4000);
-setInterval(refreshBrowser, 2000);
+/* browser poll self-schedules: 1s while active, 2.5s idle */
 setInterval(copilotStatus, 15000);
 setInterval(() => loadChats(false), 20000);

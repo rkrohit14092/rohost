@@ -119,16 +119,32 @@ class UiMarkersTest(unittest.TestCase):
                        "Rohost needs your permission", "titleFlash",
                        "Notification"):
             self.assertIn(marker, app + html + css)
-        # small round avatar floating top-center, ring pulse while
-        # working, hover-only tiny label — in both UIs
+        # round avatar floating top-center, ring pulse while
+        # working — in both UIs. Idle 54px; while a command runs
+        # it grows to exactly double (108px) with a live status
+        # pill below it.
         for ui_css in (css, fallback):
             self.assertIn("#thinking-avatar{position:fixed;top:14px;"
                           "left:50%", ui_css)
             self.assertIn("border-radius:50%", ui_css)
-            self.assertIn("body.working #thinking-avatar{width:54px;"
-                          "height:54px}", ui_css)
+            self.assertIn("width:54px", ui_css)  # idle size
+            self.assertIn("width:108px;height:108px}", ui_css)
+            self.assertIn("body.working #thinking-avatar", ui_css)
+            self.assertIn(".mascot-status{", ui_css)
+            self.assertIn("body.working .mascot-status", ui_css)
             self.assertIn("ring-pulse", ui_css)
             self.assertIn("#thinking-avatar:hover::after", ui_css)
+        for ui_js in (app, fallback):
+            self.assertIn('id="mascot-status"',
+                          html if ui_js is app else fallback)
+            self.assertIn("setStatus", ui_js)
+            self.assertIn("Opening page…", ui_js)
+            self.assertIn("Waiting for approval…", ui_js)
+            self.assertIn("Done ✓", ui_js)
+            # browser: 1s live refresh + auto-close after task
+            self.assertIn("/api/browser/close", ui_js)
+            self.assertIn("closeBrowserAfterTask", ui_js)
+            self.assertIn("1000", ui_js)
         self.assertIn('id="thinking-avatar"', html)
         self.assertIn('id="thinking-avatar"', fallback)
         # the old center-screen working card is gone everywhere:
