@@ -26,7 +26,7 @@ from .store import Store
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Rohost — your personal agent</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2714%27%20fill%3D%27%2317171b%27%2F%3E%3Cg%20fill%3D%27none%27%20stroke%3D%27%23f5f5f7%27%20stroke-width%3D%274.5%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M11%2028%20L32%2011%20L53%2028%27%2F%3E%3Cpath%20d%3D%27M19%2023%20V53%27%2F%3E%3Cpath%20d%3D%27M45%2023%20V53%27%2F%3E%3Cpath%20d%3D%27M19%2031%20H33%20a7%207%200%200%201%200%2014%20H19%27%2F%3E%3Cpath%20d%3D%27M31%2045%20L40%2053%27%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%2317171b%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23f5f5f7%22%20stroke-width%3D%224%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9%2029%20L32%2011%20L55%2029%22%2F%3E%3Cpath%20d%3D%22M17%2025%20V49%20a4%204%200%200%200%204%204%20H43%20a4%204%200%200%200%204-4%20V25%22%2F%3E%3Cpath%20d%3D%22M27.5%2044%20Q32%2047.5%2036.5%2044%22%2F%3E%3C%2Fg%3E%3Ccircle%20cx%3D%2226%22%20cy%3D%2237%22%20r%3D%222.7%22%20fill%3D%22%23f5f5f7%22%2F%3E%3Ccircle%20cx%3D%2238%22%20cy%3D%2237%22%20r%3D%222.7%22%20fill%3D%22%23f5f5f7%22%2F%3E%3C%2Fsvg%3E">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script>try{var p=localStorage.getItem('rohost-preset'),
 t=localStorage.getItem('rohost-theme'),
@@ -118,6 +118,19 @@ html[data-sidebar=collapsed] #copilot-pill .dot{margin:0}
 .avatar{width:40px;height:40px;border-radius:50%;flex:0 0 40px;display:grid;
   place-items:center;color:var(--bg);background:var(--text)}
 .logo-mark{width:60%;height:60%;display:block}
+/* animated mascot logo: gentle bob, blinking eyes, wave on hover */
+.mascot .m-bob{animation:mascot-bob 3.2s ease-in-out infinite}
+.mascot .m-eye{transform-box:fill-box;transform-origin:center;
+  animation:mascot-blink 4.6s infinite}
+.mascot .m-arm{transform-box:fill-box;transform-origin:0% 100%}
+.avatar:hover .mascot .m-arm{animation:mascot-wave .7s ease-in-out 3}
+.mascot .m-spark{transform-box:fill-box;transform-origin:center;opacity:.35}
+body.working .mascot .m-bob{animation-duration:.9s}
+body.working .mascot .m-spark{opacity:1;animation:mascot-spin 1.1s linear infinite}
+@keyframes mascot-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.6px)}}
+@keyframes mascot-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
+@keyframes mascot-wave{0%,100%{transform:rotate(0)}50%{transform:rotate(-24deg)}}
+@keyframes mascot-spin{to{transform:rotate(360deg)}}
 .brand h1{font-size:17px;margin:0;letter-spacing:-.02em;font-weight:680}
 .brand .sub{font-size:12px;color:var(--muted)}
 .new-chat{width:100%;padding:11px;border:0;border-radius:999px;color:var(--on-accent);
@@ -194,7 +207,8 @@ header .status{font-size:13px;color:var(--muted)}
 .row.agent .msg{background:var(--agent)}
 .row.me .msg{background:var(--me);color:var(--me-text)}
 .welcome{text-align:center;padding:64px 10px 20px;animation:rise .5s var(--ease)}
-.welcome .avatar{width:64px;height:64px;font-size:30px;margin:0 auto 18px}
+.welcome .avatar{width:88px;height:88px;font-size:30px;margin:0 auto 18px}
+.welcome .logo-mark{width:72%;height:72%}
 .welcome h3{font-size:30px;margin:0 0 8px;letter-spacing:-.035em;font-weight:720}
 .welcome p{color:var(--muted);margin:0 auto;max-width:460px;font-size:15px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:22px 0 6px}
@@ -212,6 +226,22 @@ header .status{font-size:13px;color:var(--muted)}
   max-height:300px;overflow-y:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   font-size:12px;white-space:pre-wrap;word-break:break-word}
 .msg-body{white-space:pre-wrap;word-break:break-word}
+.msg-col{display:flex;flex-direction:column;max-width:82%;min-width:0}
+.msg-col .msg{max-width:100%}
+.row.me .msg-col{align-items:flex-end}
+.msg-actions{display:flex;gap:2px;margin-top:2px;min-height:26px}
+.copy-btn{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;
+  color:var(--muted);font-size:12px;font-weight:560;padding:5px 9px;border-radius:999px;
+  opacity:0;transition:opacity .18s,background .18s,color .18s}
+.copy-btn svg{width:14px;height:14px;flex:0 0 14px}
+.copy-btn:hover{background:var(--surface2);color:var(--text)}
+.copy-btn.copied{color:var(--ok);opacity:1}
+.row:hover .copy-btn,.row:focus-within .copy-btn{opacity:1}
+@media(hover:none){.copy-btn{opacity:.55}}
+.code-wrap{position:relative;margin:10px 0}
+.code-wrap pre{margin:0;padding-right:52px}
+.code-copy{position:absolute;top:7px;right:7px;opacity:.55;background:var(--surface)}
+.code-wrap:hover .code-copy,.code-copy:focus-visible{opacity:1}
 .typing{display:inline-flex;gap:5px;padding:6px 2px;align-items:center}
 .typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);
   animation:blink 1.15s infinite}
@@ -354,7 +384,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
   .brand{justify-content:center;padding-bottom:14px}
   nav button{justify-content:center;padding:12px 0;border-radius:50%}
   .badge{position:absolute;margin:0;transform:translate(14px,-12px)}
-  header{padding:12px 14px}.msg{max-width:88%}
+  header{padding:12px 14px}.msg{max-width:88%}.msg-col{max-width:88%}
   .approval{max-width:94%}
   #chat{padding:22px 14px 10px}.panel{padding:24px 16px}
   .composer-wrap{padding:8px 12px 16px}
@@ -364,7 +394,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
 </style></head><body>
 
 <aside id="sidebar">
-  <div class="brand"><div class="avatar"><svg class="logo-mark" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 28 L32 11 L53 28"/><path d="M19 23 V53"/><path d="M45 23 V53"/><path d="M19 31 H33 a7 7 0 0 1 0 14 H19"/><path d="M31 45 L40 53"/></svg></div>
+  <div class="brand"><div class="avatar"><svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="m-bob"><path d="M9 29 L32 11 L55 29"/><path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/><circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/><circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/><path d="M27.5 44 Q32 47.5 36.5 44"/><path class="m-arm" d="M47 41 Q54 38 55.5 30"/><path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14 l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/></g></svg></div>
     <div class="txt"><h1>Rohost</h1><div class="sub">Personal agent</div></div>
   </div>
   <button class="new-chat" id="new-chat" title="New chat">+ <span class="lbl">New chat</span></button>
@@ -422,7 +452,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
   <section class="view active" id="view-chat">
     <div id="chat"><div class="thread" id="thread">
       <div class="welcome" id="welcome">
-        <div class="avatar"><svg class="logo-mark" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 28 L32 11 L53 28"/><path d="M19 23 V53"/><path d="M45 23 V53"/><path d="M19 31 H33 a7 7 0 0 1 0 14 H19"/><path d="M31 45 L40 53"/></svg></div>
+        <div class="avatar"><svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="m-bob"><path d="M9 29 L32 11 L55 29"/><path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/><circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/><circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/><path d="M27.5 44 Q32 47.5 36.5 44"/><path class="m-arm" d="M47 41 Q54 38 55.5 30"/><path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14 l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/></g></svg></div>
         <h3>Hi, I'm Rohost</h3>
         <p>Your personal agent, running on this machine. Give me a task,
            ask a question, or pick a starting point below.</p>
@@ -748,17 +778,100 @@ async function saveNotice(role,text){
     {method:'POST',headers:{'Content-Type':'application/json'},
      body:JSON.stringify({role,text})});loadChats()}catch(e){}
 }
-function addMsg(text,who){
+/* copy buttons: exact message text, clipboard with fallback */
+const COPY_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '+
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+
+  '<rect x="9" y="9" width="12" height="12" rx="2"/>'+
+  '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const TICK_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '+
+  'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">'+
+  '<path d="m4 12.5 5 5L20 6.5"/></svg>';
+async function copyText(text){
+  try{
+    if(navigator.clipboard&&window.isSecureContext){
+      await navigator.clipboard.writeText(text);return true;
+    }
+    throw new Error('clipboard unavailable');
+  }catch(e){
+    const ta=document.createElement('textarea');
+    ta.value=text;ta.setAttribute('readonly','');
+    ta.style.position='fixed';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.select();
+    let ok=false;
+    try{ok=document.execCommand('copy')}catch(e2){}
+    ta.remove();return ok;
+  }
+}
+function makeCopyBtn(getText,label){
+  const b=document.createElement('button');
+  b.type='button';b.className='copy-btn';
+  b.title=label||'Copy message';b.setAttribute('aria-label',b.title);
+  b.innerHTML=COPY_ICON+'<span>Copy</span>';
+  b.onclick=async()=>{
+    const ok=await copyText(getText());
+    b.innerHTML=(ok?TICK_ICON:COPY_ICON)+
+      '<span>'+(ok?'Copied':'Copy failed')+'</span>';
+    b.classList.toggle('copied',ok);
+    clearTimeout(b._copyTimer);
+    b._copyTimer=setTimeout(()=>{
+      b.innerHTML=COPY_ICON+'<span>Copy</span>';
+      b.classList.remove('copied')},1600);
+  };
+  return b;
+}
+/* render ``` fenced blocks as code with their own copy button;
+   everything else stays plain text (textContent only, no HTML) */
+function renderRich(el,raw){
+  el.dataset.copyText=raw;
+  const parts=String(raw).split(/```[^\\n`]*\\n?/);
+  if(parts.length<3){el.textContent=raw;return}
+  el.textContent='';
+  parts.forEach((part,i)=>{
+    if(i%2===1){
+      const code=part.replace(/\\n$/,'');
+      const wrap=document.createElement('div');wrap.className='code-wrap';
+      const pre=document.createElement('pre');pre.textContent=code;
+      const btn=makeCopyBtn(()=>code,'Copy code');
+      btn.classList.add('code-copy');
+      wrap.appendChild(pre);wrap.appendChild(btn);el.appendChild(wrap);
+    }else if(part){
+      el.appendChild(document.createTextNode(part));
+    }
+  });
+}
+function addMsg(text,who,opts){
   hideWelcome()
   const row=document.createElement('div');row.className='row '+who;
   row.innerHTML='<div class="mini">'+(who==='me'?'You':'R')+'</div>'+
-    '<div class="msg"></div>';
+    '<div class="msg-col"><div class="msg"></div>'+
+    '<div class="msg-actions"></div></div>';
   if(who==='me')row.querySelector('.mini').textContent='›';
-  row.querySelector('.msg').textContent=text;
-  thread.appendChild(row);scroll();return row.querySelector('.msg');
+  const msg=row.querySelector('.msg');
+  renderRich(msg,text);
+  if(!opts||opts.copy!==false){
+    row.querySelector('.msg-actions').appendChild(
+      makeCopyBtn(()=>msg.dataset.copyText??msg.textContent));
+  }
+  thread.appendChild(row);scroll();return msg;
+}
+function revealCopy(msg){
+  /* for placeholder bubbles (typing/upload) once final text is set */
+  const actions=msg.closest('.msg-col')?.querySelector('.msg-actions');
+  if(actions&&!actions.children.length){
+    delete msg.dataset.copyText;
+    actions.appendChild(
+      makeCopyBtn(()=>msg.dataset.copyText??msg.textContent));
+  }
+}
+/* mascot working state while Rohost is thinking/streaming */
+let workingCount=0;
+function setWorking(on){
+  workingCount=Math.max(0,workingCount+(on?1:-1));
+  document.body.classList.toggle('working',workingCount>0);
 }
 function addTyping(){
-  const m=addMsg('','agent');
+  setWorking(true);
+  const m=addMsg('','agent',{copy:false});
   m.innerHTML='<span class="typing"><i></i><i></i><i></i></span> '+
     '<span class="elapsed">Thinking… 0s</span>';
   const t0=Date.now(),el=m.querySelector('.elapsed');
@@ -766,7 +879,9 @@ function addTyping(){
     'Thinking… '+Math.round((Date.now()-t0)/1000)+'s'},1000);
   scroll();return m;
 }
-function stopTyping(m){if(m&&m._timer){clearInterval(m._timer);m._timer=null}}
+function stopTyping(m){
+  if(m&&m._timer){clearInterval(m._timer);m._timer=null;setWorking(false)}
+}
 
 /* live activity chips derived from activity/browser/approval events */
 const CHIP_ICONS={
@@ -829,7 +944,7 @@ function addActivityChip(text,done){
 }
 
 function addStreamingMsg(){
-  hideWelcome();
+  hideWelcome();setWorking(true);
   const row=document.createElement('div');row.className='row agent';
   row.innerHTML='<div class="mini">R</div><div class="stream-wrap">'+
     '<div class="activity-chips"></div><div class="msg">'+
@@ -837,7 +952,8 @@ function addStreamingMsg(){
     '<span class="typing"><i></i><i></i><i></i></span>'+
     '<span class="thinking-label">Thinking… 0s</span></summary>'+
     '<div class="thinking-lines"></div></details>'+
-    '<div class="msg-body"></div></div></div>';
+    '<div class="msg-body"></div></div>'+
+    '<div class="msg-actions"></div></div>';
   thread.appendChild(row);scroll();
   const chips=row.querySelector('.activity-chips');
   chips.appendChild(makeChip('think','Thinking'));
@@ -864,8 +980,14 @@ function addStreamingMsg(){
     },
     chunk(text){body.textContent+=text;scroll()},
     finish(reply){
-      clearInterval(timer);
-      if(reply!=null)body.textContent=reply;
+      clearInterval(timer);setWorking(false);
+      if(reply!=null)renderRich(body,reply);
+      else body.dataset.copyText=body.textContent;
+      const actions=row.querySelector('.msg-actions');
+      if(actions&&!actions.children.length&&body.textContent){
+        actions.appendChild(makeCopyBtn(
+          ()=>body.dataset.copyText??body.textContent));
+      }
       label.textContent='Thinking / activity';
       box.querySelector('.typing')?.remove();
       box.open=false;finishChips(chips);scroll();
@@ -964,6 +1086,7 @@ $('file').onchange=async e=>{
     wait.textContent='Saved "'+f.name+'" to your local workspace. '+
       'Ask me anything about it.';
   }catch(err){stopTyping(wait);wait.textContent='Upload failed — please try again.'}
+  revealCopy(wait);
   finishChips(upChip);saveNotice('assistant',wait.textContent);
   e.target.value='';scroll();
 };

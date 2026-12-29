@@ -78,7 +78,7 @@ class WebUiTest(unittest.TestCase):
         self.assertNotIn("M" + "use", PAGE)
 
     def test_logo_mark_and_favicon(self):
-        self.assertEqual(PAGE.count('class="logo-mark"'), 2)
+        self.assertEqual(PAGE.count('class="logo-mark mascot"'), 2)
         self.assertIn('rel="icon"', PAGE)
         self.assertIn("data:image/svg+xml,", PAGE)
         logo = Path(__file__).resolve().parent.parent / "assets" / "logo.svg"
@@ -104,6 +104,38 @@ class WebUiTest(unittest.TestCase):
                        "border-radius:32px","activity-chip",
                        "chipFor","Opening browser","Running tests"):
             self.assertIn(marker, PAGE)
+
+    def test_copy_buttons_on_messages(self):
+        for marker in ("makeCopyBtn", "copyText", "navigator.clipboard",
+                       "execCommand('copy')", "'Copied'", "copy-btn",
+                       "msg-actions", "renderRich", "code-copy",
+                       "'Copy code'", "revealCopy",
+                       "@media(hover:none){.copy-btn"):
+            self.assertIn(marker, PAGE)
+        # copy wired into plain messages and streamed finish
+        self.assertIn("makeCopyBtn(()=>msg.dataset.copyText", PAGE)
+        self.assertIn("makeCopyBtn(\n          ()=>body.dataset.copyText",
+                      PAGE)
+        # JS regex escapes must survive the Python page string intact
+        self.assertIn(r"split(/```[^\n`]*\n?/)", PAGE)
+        self.assertIn(r"part.replace(/\n$/,'')", PAGE)
+        self.assertNotIn("GitHub " + "Copilot", PAGE)
+        self.assertNotIn("M" + "use", PAGE)
+
+    def test_animated_mascot_logo(self):
+        self.assertEqual(PAGE.count('class="logo-mark mascot"'), 2)
+        for marker in ("m-bob", "m-eye", "m-arm", "m-spark",
+                       "mascot-bob", "mascot-blink", "mascot-wave",
+                       "mascot-spin", "body.working .mascot",
+                       "setWorking(true)", "setWorking(false)",
+                       "prefers-reduced-motion"):
+            self.assertIn(marker, PAGE)
+        logo = Path(__file__).resolve().parent.parent / "assets" / "logo.svg"
+        svg = logo.read_text()
+        for marker in ("m-bob", "m-eye", "@keyframes blink",
+                       "prefers-reduced-motion", "prefers-color-scheme: dark"):
+            self.assertIn(marker, svg)
+        self.assertNotIn("gradient", svg)
 
 if __name__ == "__main__":
     unittest.main()
