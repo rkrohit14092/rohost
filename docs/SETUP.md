@@ -10,8 +10,8 @@ npm install -g @github/copilot
 # 2. Body — Rohost
 git clone https://github.com/rkrohit14092/rohost.git
 cd rohost
-pip install -e .            # ".[browser,vault]" adds browser + OS-keychain sign-ins
-playwright install chromium # only if you installed the browser extra
+pip install -e .            # includes browser + OS-keychain sign-ins
+playwright install chromium # one-time Chromium download for the browser
 
 # 3. Sign in + initialise (all storage local in ~/.rohost)
 rohost setup     # init + proactive; no Rohost login

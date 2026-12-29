@@ -1613,7 +1613,7 @@ async function loadSettings(){
         'Passwords live only in '+(v.store||'your OS keychain')+
         ' — never in Rohost files, chat, or logs.':
         'No '+(v.store||'OS keychain')+' available, so Rohost will '+
-        'not store passwords. Install rohost[vault] and restart.';
+        'not store passwords. Run pip install -e . and restart.';
       sg.innerHTML=(s.signins||[]).map(r=>
         '<div class="skill-row"><span class="skill-name">'+esc(r.site)+
         '</span><span class="skill-desc">Username: '+esc(r.username)+
@@ -1673,7 +1673,7 @@ function renderBrowser(s){
     $('bp-placeholder').innerHTML='Browser actions need Playwright.<br>'+
       'Install it on this machine, then restart Rohost:'+
       '<pre style="text-align:left;margin-top:12px">'+
-      esc(s.install_hint||"pip install 'rohost[browser]'")+'</pre>';
+      esc(s.install_hint||"pip install -e .")+'</pre>';
     $('bp-note').textContent='Once installed, Rohost can open pages here '+
       'and you can watch or take over.';
   }else if(s.error){

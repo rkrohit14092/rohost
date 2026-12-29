@@ -62,9 +62,17 @@ def checks() -> list[dict]:
     r = readiness()
     add("Playwright", r["playwright"],
         "installed" if r["playwright"] else "package not installed",
-        "" if r["playwright"] else 'pip install "rohost[browser]"')
+        "" if r["playwright"] else 'pip install -e .')
     add("Chromium (browser)", r["chromium"], r["detail"],
         "" if r["chromium"] else "playwright install chromium")
+
+    # OS keychain for saved sign-ins (keyring is a default dependency)
+    from .vault import store_name, vault_available
+    keychain = vault_available()
+    add(f"Keychain ({store_name()})", keychain,
+        "available — saved sign-ins enabled" if keychain
+        else "not available — saved sign-ins disabled",
+        "" if keychain else "pip install -e .")
 
     # MCP config server names
     from .connectors import servers, valid_server_name

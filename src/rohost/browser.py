@@ -32,7 +32,7 @@ from .store import home
 INSTALL_HINT = ("Playwright is not installed, so Rohost cannot open "
                 "the browser yet. Install it, then restart Rohost:\n"
                 "```\n"
-                'pip install "rohost[browser]"\n'
+                'pip install -e .\n'
                 "playwright install chromium\n"
                 "```")
 CHROMIUM_HINT = ("Playwright is installed but its Chromium browser is "
@@ -82,7 +82,7 @@ def readiness(force: bool = False) -> dict:
     sync_playwright = _playwright()
     if sync_playwright is None:
         result["detail"] = "Playwright package is not installed."
-        result["fix"] = ['pip install "rohost[browser]"',
+        result["fix"] = ['pip install -e .',
                          "playwright install chromium"]
     else:
         result["playwright"] = True
@@ -166,6 +166,72 @@ def _record(action: str, detail: str = "") -> None:
     log("browser", f"{action} {entry['detail']}".rstrip())
 
 
+def _disk_state() -> dict:
+    """The on-disk mirror, whichever process wrote it last."""
+    try:
+        data = json.loads(_state_file().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 — no mirror yet
+        return {}
+
+
+def _valid_url(url) -> str:
+    url = (url or "").strip()
+    return url if url.startswith(("http://", "https://")) else ""
+
+
+def _last_action_url(actions) -> str:
+    """Newest http(s) URL mentioned in the action log, if any."""
+    import re
+    for entry in reversed(actions or []):
+        match = re.search(r"https?://[^\s\"'<>]+",
+                          str(entry.get("detail", "")))
+        if match:
+            return match.group(0).rstrip(").,")
+    return ""
+
+
+def _current_url() -> str:
+    """Where the browser actually is, across processes.
+
+    Browsing runs in the MCP process; takeover runs in the UI
+    process, whose in-memory URL is empty. Reading only memory
+    reopened the profile on about:blank instead of the page the
+    panel was showing (e.g. a sign-in page). Prefer the live page,
+    then this process's state, then the disk mirror, then the
+    last URL in the action log."""
+    if _page is not None:
+        try:
+            url = _valid_url(_page.url)
+            if url:
+                return url
+        except Exception:  # noqa: BLE001 — page may be closing
+            pass
+    with _lock:
+        url = _valid_url(_state["url"])
+        actions = list(_state["actions"])
+    if url:
+        return url
+    disk = _disk_state()
+    return (_valid_url(disk.get("url"))
+            or _last_action_url(disk.get("actions"))
+            or _last_action_url(actions))
+
+
+def _adopt_disk_state() -> None:
+    """Pull url/title/actions from the mirror into this process so
+    taking over (or handing back) does not lose the current page."""
+    disk = _disk_state()
+    if not disk or disk.get("pid") == os.getpid():
+        return
+    with _lock:
+        if not _valid_url(_state["url"]) and _valid_url(disk.get("url")):
+            _state["url"] = disk["url"]
+            _state["title"] = disk.get("title", "")
+        if disk.get("actions"):
+            _state["actions"] = disk["actions"][-_MAX_ACTIONS:]
+
+
 def state() -> dict:
     """Snapshot for the UI panel. Safe when no browser is running.
 
@@ -175,17 +241,14 @@ def state() -> dict:
     with _lock:
         snap = dict(_state)
         snap["actions"] = list(_state["actions"])
-    try:
-        disk = json.loads(_state_file().read_text(encoding="utf-8"))
-        if disk.get("pid") != os.getpid():
-            for key in ("active", "headed", "url", "title", "error",
-                        "actions"):
-                if key in disk:
-                    snap[key] = disk[key]
-            snap["takeover"] = snap["takeover"] or disk.get(
-                "takeover", False)
-    except Exception:  # noqa: BLE001 — no mirror yet
-        pass
+    disk = _disk_state()
+    if disk and disk.get("pid") != os.getpid():
+        for key in ("active", "headed", "url", "title", "error",
+                    "actions"):
+            if key in disk:
+                snap[key] = disk[key]
+        snap["takeover"] = snap["takeover"] or disk.get(
+            "takeover", False)
     try:
         snap["screenshot_mtime"] = _shot_file().stat().st_mtime
     except OSError:
@@ -253,25 +316,162 @@ def _close_locked() -> None:
     _set(active=False, headed=False)
 
 
-def _ensure(headed: bool):
-    """Worker thread only: open (or reopen in the other mode) the session."""
+def _pid_alive(pid) -> bool:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return pid == os.getpid()
+    if os.name == "nt":
+        try:
+            import ctypes
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if handle:
+                ctypes.windll.kernel32.CloseHandle(handle)
+                return True
+            return False
+        except Exception:  # noqa: BLE001 — assume alive, wait briefly
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _request_release(timeout: float = 10.0) -> bool:
+    """Ask the process holding the profile to close its context.
+
+    The persistent profile allows one Chromium at a time. Browsing
+    (MCP process) keeps it open headless; takeover (UI process)
+    launching the same profile then contends for the singleton
+    lock and can land on a blank window. The owner watches the
+    mirror (see _monitor_loop) and closes, preserving its URL."""
+    deadline = time.time() + timeout
+    while True:
+        disk = _disk_state()
+        owner = disk.get("pid")
+        if not disk.get("active") or owner == os.getpid() \
+                or not _pid_alive(owner):
+            return True
+        disk["release_request"] = {"by": os.getpid(), "ts": time.time()}
+        try:
+            _state_file().write_text(json.dumps(disk), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            return False
+        if time.time() >= deadline:
+            log("browser", f"profile still held by pid {owner}; "
+                           "launching anyway with retries")
+            return False
+        time.sleep(0.4)
+
+
+_monitor: threading.Thread | None = None
+
+
+def _check_release_request() -> bool:
+    """Owner side: another process wants the profile — close ours."""
+    if _ctx is None:
+        return False
+    req = _disk_state().get("release_request") or {}
+    if req.get("by") in (None, os.getpid()):
+        return False
+    if time.time() - float(req.get("ts") or 0) > 60:
+        return False
+    log("browser", "releasing browser profile to pid "
+                   f"{req.get('by')} (current page: {_current_url()})")
+    try:
+        _submit(_close_locked, timeout=20)
+    except Exception as e:  # noqa: BLE001
+        log("browser", f"profile release failed: {e}")
+        return False
+    return True
+
+
+def _monitor_loop() -> None:
+    while True:
+        time.sleep(0.5)
+        try:
+            _check_release_request()
+        except Exception:  # noqa: BLE001 — monitor must survive
+            pass
+
+
+def _start_monitor() -> None:
+    global _monitor
+    if _monitor is None or not _monitor.is_alive():
+        _monitor = threading.Thread(target=_monitor_loop, daemon=True,
+                                    name="rohost-browser-monitor")
+        _monitor.start()
+
+
+def _goto(page, url: str) -> bool:
+    """Navigate with retries; never silently leave a blank page."""
+    for attempt in range(1, 4):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            if _valid_url(page.url):
+                log("browser", f"opened {page.url}")
+                return True
+            log("browser", f"goto {url} left page at {page.url!r} "
+                           f"(attempt {attempt})")
+        except Exception as e:  # noqa: BLE001 — retry, then report
+            log("browser", f"goto {url} failed (attempt {attempt}): {e}")
+        if attempt < 3:
+            time.sleep(1)
+    return False
+
+
+def _ensure(headed: bool, resume_url: str = ""):
+    """Worker thread only: open (or reopen in the other mode) the session,
+    landing on the exact current page — never a blank window."""
     global _pw, _ctx, _page
+    target = _valid_url(resume_url) or _current_url()
     if _ctx is not None and _state["headed"] == headed and _page is not None:
+        if target and not _valid_url(_page.url):
+            _goto(_page, target)
+            _refresh_page_info()
         return _page
-    resume_url = _state["url"]
     _close_locked()
+    _request_release()
+    _adopt_disk_state()
+    target = target or _current_url()
     sync_playwright = _playwright()
-    _pw = sync_playwright().start()
-    _ctx = _pw.chromium.launch_persistent_context(
-        str(profile_dir()), headless=not headed)
+    last_error = None
+    for attempt in range(1, 4):
+        try:
+            _pw = sync_playwright().start()
+            _ctx = _pw.chromium.launch_persistent_context(
+                str(profile_dir()), headless=not headed)
+            break
+        except Exception as e:  # noqa: BLE001 — profile lock race
+            last_error = e
+            log("browser", f"profile launch failed (attempt {attempt}): {e}")
+            try:
+                _pw and _pw.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            _pw = _ctx = _page = None
+            if attempt < 3:
+                _request_release(timeout=3)
+                time.sleep(1)
+    if _ctx is None:
+        raise RuntimeError(f"could not open browser profile: {last_error}")
     _page = _ctx.pages[0] if _ctx.pages else _ctx.new_page()
     _set(active=True, headed=headed, error="")
-    if resume_url and resume_url != "about:blank":
-        try:
-            _page.goto(resume_url, wait_until="domcontentloaded",
-                       timeout=30000)
-        except Exception:  # noqa: BLE001 — page may be gone; session lives
-            pass
+    _start_monitor()
+    if target:
+        log("browser", f"{'takeover' if headed else 'browser'} "
+                       f"opening current page: {target}")
+        if not _goto(_page, target):
+            _set(error=f"could not reopen {target}; "
+                       "the browser window is open — paste the "
+                       "address there, or ask Rohost again")
     _refresh_page_info()
     return _page
 
@@ -377,7 +577,7 @@ def fill_signin(url: str, username: str, password: str) -> dict:
     is never logged or recorded — only site + username are."""
     from .signins import site_key
     site = site_key(url)
-    if _state["takeover"]:
+    if _state["takeover"] or _disk_takeover():
         return {"error": "paused: you have taken over the browser. "
                          "Hand it back in the browser panel to resume."}
     ready = readiness()
@@ -459,12 +659,7 @@ def fill_signin(url: str, username: str, password: str) -> dict:
 def _disk_takeover() -> bool:
     """Takeover may have been requested in the UI process while
     browsing runs in the MCP process: check the mirrored state."""
-    try:
-        import json as _j
-        data = _j.loads(_state_file().read_text(encoding="utf-8"))
-        return bool(data.get("takeover"))
-    except Exception:  # noqa: BLE001
-        return False
+    return bool(_disk_state().get("takeover"))
 
 
 def browse(url: str, action: str = "open", selector: str = "",
@@ -571,22 +766,33 @@ def screenshot_png() -> bytes | None:
 
 
 def set_takeover(on: bool) -> dict:
-    """Hand the browser to the user (headed) or take it back (headless)."""
+    """Hand the browser to the user (headed) or take it back (headless),
+    on the exact page currently showing — e.g. the sign-in page in
+    the panel, so the user can log in themselves right there."""
     if not available():
         _set(error=INSTALL_HINT)
         return state()
-    if on == _state["takeover"] and _state["active"]:
+    if on == _state["takeover"] and _state["active"] \
+            and _valid_url(_current_url()):
         return state()
+    _adopt_disk_state()
+    target = _current_url()
+    log("browser", f"{'takeover' if on else 'hand-back'} requested; "
+                   f"current page: {target or '(none recorded)'}")
+    if on:
+        # Pause the agent process immediately, before the headed
+        # window opens, so it cannot grab the profile back.
+        _set(takeover=True)
 
     def job():
-        _ensure(headed=on)
+        _ensure(headed=on, resume_url=target)
         _set(takeover=on)
         _record("takeover" if on else "hand-back",
-                _state["url"] or "browser window")
+                _current_url() or target or "browser window")
         return None
 
     try:
-        _submit(job, timeout=60)
+        _submit(job, timeout=90)
     except Exception as e:  # noqa: BLE001
         _set(error=str(e), takeover=False)
         _record("error", f"takeover change failed: {e}")

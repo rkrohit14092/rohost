@@ -15,8 +15,8 @@ A personal agent holds intimate access. Rohost's defaults:
 - **Secure sign-in.** When the browser lands on a sign-in page, Rohost
   shows a secure credential card in the UI (masked password, localhost
   only) and saves the password straight into the OS keychain — Windows
-  Credential Manager, macOS Keychain, or Linux Secret Service via
-  `rohost[vault]`. Later sign-ins fill from the keychain only after an
+  Credential Manager, macOS Keychain, or Linux Secret Service via the
+  bundled `keyring` dependency. Later sign-ins fill from the keychain only after an
   approval card naming the site and username. Passwords never appear
   in chat, logs, history, or API responses, and Rohost refuses to
   store one in plain text if no keychain is available. Saved sign-ins

@@ -34,7 +34,7 @@ class ReadinessTest(unittest.TestCase):
         with mock.patch.object(browser, "_playwright", return_value=None):
             r = browser.readiness(force=True)
         self.assertFalse(r["ready"])
-        self.assertIn('pip install "rohost[browser]"', r["fix"])
+        self.assertIn('pip install -e .', r["fix"])
         self.assertIn("playwright install chromium", r["hint"])
 
     def test_chromium_missing(self):

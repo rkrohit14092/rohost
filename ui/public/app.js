@@ -972,7 +972,7 @@ async function loadSettings() {
       + ' — never in Rohost files, chat, or logs. When a site asks '
       + 'Rohost to sign in, you approve it first.'
     : 'No ' + (vaultInfo.store || 'OS keychain') + ' is available, so '
-      + 'Rohost will not store passwords. Install rohost[vault] and '
+      + 'Rohost will not store passwords. Run pip install -e . and '
       + 'restart to enable saved sign-ins.';
   items($('signins-list'), s.signins, (r) =>
     '<div class="item"><div class="t">' + esc(r.site) + '</div>'

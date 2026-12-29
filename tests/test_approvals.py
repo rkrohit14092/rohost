@@ -37,7 +37,7 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(self.store.approval_list(), [])
         # Playwright missing: exact install commands in a code block
         self.assertIn("```", out["error"])
-        self.assertIn('pip install "rohost[browser]"', out["error"])
+        self.assertIn('pip install -e .', out["error"])
         self.assertIn("playwright install chromium", out["error"])
 
     def test_browser_act_waits_and_executes_on_approve(self):

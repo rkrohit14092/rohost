@@ -410,7 +410,7 @@ def main(argv=None) -> int:
             secret = getpass.getpass(f"Secret for {args.name} (hidden): ")
             ok = vault_set(args.name, secret)
             print("saved to OS keychain" if ok else
-                  "no OS keychain available — install rohost[vault]; "
+                  "no OS keychain available — run pip install -e .; "
                   "refusing plain-text storage")
             return 0 if ok else 1
         if args.action == "delete":

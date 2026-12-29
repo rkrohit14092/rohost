@@ -155,8 +155,8 @@ def submit_signin(store, request_id, username: str,
         return {"error": (
             f"No {vault.store_name()} is available on this machine, "
             "so Rohost will not store your password in plain text. "
-            "Install the vault extra and restart Rohost, then ask "
-            "again:\n```\npip install \"rohost[vault]\"\n```\n"
+            "Reinstall Rohost (keyring is a default dependency) and "
+            "restart, then ask again:\n```\npip install -e .\n```\n"
             "Or use Take over in the Browser panel to sign in "
             "yourself this once.")}
     store.signin_request_set(rid, "submitted", only_from="pending")
@@ -291,8 +291,8 @@ def handle_signin(store, result: dict, fill_fn=None,
             return {"error": (
                 f"could not save the {site} password: no "
                 f"{vault.store_name()} available, and Rohost never "
-                "stores passwords in plain text. Install "
-                "rohost[vault], restart, and ask again — or Take "
+                "stores passwords in plain text. Run "
+                "pip install -e ., restart, and ask again — or Take "
                 "over in the Browser panel to sign in yourself."),
                 "url": url, "signin": {"site": site, "status": "failed"}}
         if status is None:
