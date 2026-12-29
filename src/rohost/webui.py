@@ -7,6 +7,9 @@ schedules in the sidebar, approvals stay explicit. Stdlib only.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import copilot
@@ -217,6 +220,7 @@ header .status{font-size:13px;color:var(--muted)}
     <button data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span class="lbl">Library / Files</span><span class="badge" id="b-library"></span></button>
     <button data-view="memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="lbl">Memory</span><span class="badge" id="b-memory"></span></button>
     <button data-view="notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span><span class="badge" id="b-notifications"></span></button>
+    <button data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="lbl">Settings</span></button>
   </nav>
   <div class="side-foot"><b><span class="dot"></span>Runs on this machine</b>
     Brain: Muse. Memory, files and schedules stay local.</div>
@@ -275,6 +279,19 @@ header .status{font-size:13px;color:var(--muted)}
   <section class="view" id="view-notifications"><div class="panel"><div class="panel-inner">
     <h3>Notifications</h3><p class="lede">Updates from background work and check-ins.</p>
     <div id="list-notifications"></div></div></div></section>
+  <section class="view" id="view-settings"><div class="panel"><div class="panel-inner">
+    <h3>Settings</h3><p class="lede">Connect Rohost's brain — Muse — once, on this machine.</p>
+    <div class="card"><div class="t">Muse</div>
+      <div class="d" id="copilot-status">Checking…</div>
+      <div id="copilot-install" style="display:none">
+        <p class="d">Install the Copilot CLI first, then come back here:</p>
+        <pre style="background:var(--surface2);padding:10px 12px;border-radius:10px">npm install -g @github/copilot</pre></div>
+      <div class="actions" style="display:flex;gap:8px;margin-top:14px">
+        <button class="btn approve" id="copilot-link">Link Muse</button>
+        <button class="btn deny" id="copilot-refresh" style="color:var(--text)">Refresh status</button></div>
+      <pre id="copilot-output" style="display:none;background:var(--surface2);padding:12px;border-radius:10px;white-space:pre-wrap;word-break:break-word;margin-top:14px;font-size:13px"></pre>
+      <p class="meta">Linking opens GitHub's device sign-in. Rohost never sees your password — you approve on GitHub, and the sign-in stays on this machine.</p>
+    </div></div></div></section>
 </main>
 
 <script>
@@ -298,7 +315,7 @@ document.querySelectorAll('.chip').forEach(c=>
 
 /* navigation */
 const TITLES={chat:'Chat',goals:'Goals',schedules:'Schedules',
-  approvals:'Approvals',memory:'Memory',notifications:'Notifications',library:'Library / Files'};
+  approvals:'Approvals',memory:'Memory',notifications:'Notifications',library:'Library / Files',settings:'Settings'};
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('#nav button').forEach(x=>
     x.classList.toggle('active',x===b));
@@ -460,9 +477,75 @@ async function refreshFiles(){
       'No files yet. Use the attach button in chat to add one.');
   }catch(e){}
 }
+/* settings: link Muse */
+let loginTimer=null;
+async function copilotStatus(){
+  try{const s=await(await fetch('/api/copilot')).json();
+    $('copilot-status').innerHTML=s.installed
+      ? '<span class="dot"></span>'+esc(s.hint)+' If you have not linked yet, use the button below.'
+      : esc(s.hint);
+    $('copilot-install').style.display=s.installed?'none':'block';
+    $('copilot-link').disabled=!s.installed;
+  }catch(e){$('copilot-status').textContent='Could not check Copilot status: '+e}
+}
+async function pollLogin(){
+  try{const s=await(await fetch('/api/copilot/login')).json();
+    const out=$('copilot-output');
+    out.style.display='block';
+    out.textContent=s.output.join('\n')||'Starting sign-in…';
+    if(!s.running){clearInterval(loginTimer);loginTimer=null;
+      $('copilot-link').disabled=false;copilotStatus();}
+  }catch(e){}
+}
+$('copilot-link').onclick=async()=>{
+  $('copilot-link').disabled=true;
+  await fetch('/api/copilot/login',{method:'POST'});
+  pollLogin();loginTimer=setInterval(pollLogin,1500);
+};
+$('copilot-refresh').onclick=copilotStatus;
+copilotStatus();
 refresh();refreshFiles();
 setInterval(()=>{refresh();refreshFiles()},15000);q.focus();
 </script></body></html>"""
+
+
+_login = {"running": False, "output": []}
+
+
+def copilot_status() -> dict:
+    installed = shutil.which("copilot") is not None
+    return {"installed": installed,
+            "hint": "Copilot CLI found on this machine." if installed else
+                    "Copilot CLI is not installed yet."}
+
+
+def start_copilot_login() -> dict:
+    if _login["running"]:
+        return {"running": True, "output": _login["output"]}
+    if not shutil.which("copilot"):
+        return {"running": False,
+                "output": ["Copilot CLI not installed. Install it first: "
+                           "npm install -g @github/copilot"]}
+    _login.update(running=True, output=[])
+
+    def run():
+        try:
+            proc = subprocess.Popen(["copilot", "login"],
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True)
+            for line in proc.stdout:
+                _login["output"].append(line.rstrip())
+            proc.wait()
+            _login["output"].append(
+                "Done." if proc.returncode == 0 else
+                f"Login exited with code {proc.returncode}.")
+        except Exception as e:  # noqa: BLE001
+            _login["output"].append(f"Could not start login: {e}")
+        finally:
+            _login["running"] = False
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"running": True, "output": _login["output"]}
 
 
 def state_payload(store: Store) -> dict:
@@ -507,6 +590,13 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                                               "size": f.stat().st_size})
                 self._send(json.dumps({"files": files[:100]}).encode(),
                            "application/json")
+            elif self.path == "/api/copilot":
+                self._send(json.dumps(copilot_status()).encode(),
+                           "application/json")
+            elif self.path == "/api/copilot/login":
+                self._send(json.dumps({"running": _login["running"],
+                                       "output": _login["output"]}).encode(),
+                           "application/json")
             elif self.path == "/api/state":
                 self._send(json.dumps(state_payload(store)).encode(),
                            "application/json")
@@ -519,7 +609,10 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             else:
                 length = int(self.headers.get("Content-Length", 0))
                 data = json.loads(self.rfile.read(length) or b"{}")
-            if self.path == "/api/ask":
+            if self.path == "/api/copilot/login":
+                self._send(json.dumps(start_copilot_login()).encode(),
+                           "application/json")
+            elif self.path == "/api/ask":
                 reply = ask(store, data.get("text", ""))
                 self._send(json.dumps({"reply": reply}).encode(),
                            "application/json")
