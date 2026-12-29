@@ -18,6 +18,18 @@ class CopilotTest(unittest.TestCase):
         self.assertNotIn("--allow-all", joined)
         self.assertNotIn("--yolo", joined)
 
+    def test_streaming_command_shows_all_activity(self):
+        # -s (silent) suppresses tool/activity output: streaming runs
+        # must not use it, and must ask for the JSONL event stream.
+        cmd = copilot.build_command("hello", stream=True)
+        self.assertNotIn("-s", cmd)
+        self.assertIn("--output-format", cmd)
+        self.assertIn("json", cmd)
+        self.assertIn("--stream", cmd)
+        self.assertIn("on", cmd)
+        # plain capture runs stay silent/clean
+        self.assertIn("-s", copilot.build_command("hello"))
+
     def test_prompt_injects_memory_and_goals(self):
         prompt = copilot.build_prompt(
             "plan my day",

@@ -10,8 +10,10 @@ must earn each permission.
 from __future__ import annotations
 
 import codecs
+import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -104,8 +106,17 @@ def build_prompt(request: str, memories: list[dict], goals: list[dict]) -> str:
 def build_command(prompt: str, agent: str = "rohost",
                   allow: list[str] | None = None,
                   deny: list[str] | None = None,
-                  model: str | None = None) -> list[str]:
-    cmd = ["copilot", "-p", prompt, "-s", "--no-ask-user"] + (["--fleet"] if __import__("os").environ.get("ROHOST_FLEET") else []) + [
+                  model: str | None = None,
+                  stream: bool = False) -> list[str]:
+    # Non-streaming keeps -s (silent: reply only, clean to capture).
+    # Streaming must NOT use -s: it suppresses every tool/activity line,
+    # leaving the UI blind until the end. Instead ask for the JSONL
+    # event stream (--output-format json) with token streaming on, so
+    # reasoning, tool calls and results arrive live and the answer text
+    # can still be extracted cleanly from message events.
+    output = (["--output-format", "json", "--stream", "on"] if stream
+              else ["-s"])
+    cmd = ["copilot", "-p", prompt] + output + ["--no-ask-user"] + (["--fleet"] if __import__("os").environ.get("ROHOST_FLEET") else []) + [
            f"--agent={agent}"]
     if allow is None:
         from .connectors import mcp_allow_tools
@@ -119,6 +130,20 @@ def build_command(prompt: str, agent: str = "rohost",
     if model:
         cmd.append(f"--model={model}")
     return cmd
+
+
+def _child_env() -> dict:
+    """Environment for the Copilot child: unbuffered, no colour codes.
+
+    PYTHONUNBUFFERED keeps any Python-based tooling line-buffered;
+    NO_COLOR/FORCE_COLOR=0 stop ANSI escapes polluting the activity
+    stream Rohost shows the user.
+    """
+    env = dict(os.environ)
+    env["PYTHONUNBUFFERED"] = "1"
+    env["NO_COLOR"] = "1"
+    env["FORCE_COLOR"] = "0"
+    return env
 
 
 def copilot_available() -> bool:
@@ -151,6 +176,7 @@ def run(request: str, memories: list[dict], goals: list[dict],
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               encoding="utf-8", errors="replace",
+                              stdin=subprocess.DEVNULL, env=_child_env(),
                               timeout=timeout)
     except subprocess.TimeoutExpired:
         log("copilot", f"run timed out after {time.monotonic()-started:.1f}s")
@@ -184,22 +210,295 @@ def _pipe_reader(stream, kind: str, events: "queue.Queue") -> None:
         events.put((kind, None))  # EOF
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
+
+
+def _clean(text) -> str:
+    return repair_mojibake(_ANSI.sub("", str(text or "")))
+
+
+def _compact(value, limit: int = 400) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = value
+    else:
+        try:
+            text = json.dumps(value, ensure_ascii=False)
+        except (TypeError, ValueError):
+            text = str(value)
+    text = " ".join(_clean(text).split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _first_str(data: dict, keys) -> str:
+    for key in keys:
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+class _EventParser:
+    """Turn Copilot's JSONL event stream into Rohost activity/chunk
+    events, showing everything Copilot does while keeping the final
+    answer clean.
+
+    - assistant.message_delta  -> chunk (live typing in the bubble)
+    - assistant.reasoning(_delta), assistant.intent -> activity lines
+    - tool.execution_start/complete/partial, permission, session
+      warning/error, sub-agent and unknown events -> activity lines
+      with the tool name, arguments and result, raw as they arrive
+    - assistant.message.content is the authoritative answer text;
+      the last one wins for the saved reply, so tool/activity markup
+      never lands in history.
+    Plain (non-JSON) stdout — older CLI builds, test doubles — is
+    treated as answer text and also mirrored line-by-line into
+    activity, so nothing is hidden either way.
+    """
+
+    def __init__(self):
+        self.answer_parts: list[str] = []
+        self.final_answer = ""
+        self.activity_parts: list[str] = []
+        self.saw_json = False
+        self.result_code: int | None = None
+        self._emitted = 0  # repaired answer chars already chunked
+        self._reasoning_buf = ""
+        self._reasoning_emitted = False
+        self._plain_line = ""
+        self._tool_names: dict[str, str] = {}
+
+    # -- event constructors -------------------------------------------
+    def _activity(self, text: str) -> list[dict]:
+        events = []
+        for line in _clean(text).splitlines():
+            line = line.rstrip()
+            if line.strip():
+                self.activity_parts.append(line)
+                events.append({"type": "activity", "text": line})
+        return events
+
+    def _chunk_delta(self, final: bool = False) -> list[dict]:
+        raw = "".join(self.answer_parts)
+        if not final:
+            # Hold back a trailing partial mojibake sequence (a lone
+            # "â") until the next chunk completes it.
+            for tail in ("â€", "â", "Ã", "Â"):
+                if raw.endswith(tail):
+                    raw = raw[:-len(tail)]
+                    break
+        fixed = repair_mojibake(_ANSI.sub("", raw))
+        delta = fixed[self._emitted:]
+        self._emitted = len(fixed)
+        return [{"type": "chunk", "text": delta}] if delta else []
+
+    def _append_answer(self, text: str) -> list[dict]:
+        if text:
+            self.answer_parts.append(_clean(text))
+        return self._chunk_delta()
+
+    # -- plain-text stdout (fallback) ---------------------------------
+    def plain(self, text: str) -> list[dict]:
+        events = self._append_answer(text)
+        self._plain_line += text
+        while "\n" in self._plain_line:
+            line, self._plain_line = self._plain_line.split("\n", 1)
+            events += self._activity(line)
+        return events
+
+    def flush_plain(self) -> list[dict]:
+        events = []
+        if self._plain_line.strip():
+            events += self._activity(self._plain_line)
+        self._plain_line = ""
+        events += self._flush_reasoning()
+        events += self._chunk_delta(final=True)
+        return events
+
+    # -- reasoning ------------------------------------------------------
+    def _reasoning(self, text: str) -> list[dict]:
+        self._reasoning_buf += _clean(text)
+        events = []
+        while "\n" in self._reasoning_buf:
+            line, self._reasoning_buf = self._reasoning_buf.split("\n", 1)
+            if line.strip():
+                self._reasoning_emitted = True
+                events += self._activity(line)
+        return events
+
+    def _flush_reasoning(self) -> list[dict]:
+        events = []
+        if self._reasoning_buf.strip():
+            self._reasoning_emitted = True
+            events += self._activity(self._reasoning_buf)
+        self._reasoning_buf = ""
+        return events
+
+    # -- JSONL events ---------------------------------------------------
+    def json_line(self, line: str) -> list[dict] | None:
+        """Parse one stdout line; None if it is not a JSON event."""
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            return None
+        try:
+            event = json.loads(stripped)
+        except ValueError:
+            return None
+        if not isinstance(event, dict) or "type" not in event:
+            return None
+        self.saw_json = True
+        kind = str(event.get("type") or "")
+        data = event.get("data") if isinstance(event.get("data"), dict) \
+            else {}
+        # Some builds put payload fields at the top level.
+        merged = {**event, **data}
+
+        if kind == "assistant.message_delta":
+            return self._append_answer(
+                _first_str(merged, ("deltaContent", "content", "text")))
+        if kind == "assistant.reasoning_delta":
+            return self._reasoning(
+                _first_str(merged, ("deltaContent", "content", "text")))
+        if kind == "assistant.reasoning":
+            events = self._flush_reasoning()
+            if not self._reasoning_emitted:
+                events += self._activity(
+                    _first_str(merged, ("content", "text")))
+            self._reasoning_emitted = False
+            return events
+        if kind == "assistant.intent":
+            text = _first_str(merged, ("intent", "content", "text",
+                                       "message"))
+            return self._activity(f"Plan: {text}") if text else []
+        if kind == "assistant.message":
+            events = self._flush_reasoning()
+            reasoning = _first_str(merged, ("reasoningText",))
+            if reasoning and not self._reasoning_emitted:
+                events += self._activity(reasoning)
+            self._reasoning_emitted = False
+            content = _first_str(merged, ("content", "text"))
+            requests = merged.get("toolRequests") or []
+            for req in requests if isinstance(requests, list) else []:
+                if isinstance(req, dict):
+                    name = _first_str(req, ("name", "toolName")) or "tool"
+                    if req.get("toolCallId"):
+                        self._tool_names[str(req["toolCallId"])] = name
+                    intent = _first_str(req, ("intentionSummary",))
+                    if intent:
+                        events += self._activity(f"▶ {name}: {intent}")
+            if content:
+                self.final_answer = _clean(content).strip()
+                if not "".join(self.answer_parts).rstrip().endswith(
+                        self.final_answer):
+                    sep = "\n" if self.answer_parts else ""
+                    events += self._append_answer(sep + content)
+            return events
+        if kind in ("tool.execution_start", "tool.execution_complete",
+                    "tool.execution_partial_result",
+                    "tool.execution_progress", "tool.shell_output"):
+            return self._tool_event(kind, merged)
+        if kind == "session.start":
+            model = _first_str(merged, ("selectedModel", "model"))
+            return self._activity(
+                f"Session started ({model})" if model
+                else "Session started")
+        if kind == "assistant.turn_start":
+            return self._activity("Thinking…")
+        if kind in ("session.warning", "session.error", "session.info",
+                    "permission.requested"):
+            text = _first_str(merged, ("message", "content", "text")) \
+                or _compact(merged)
+            return self._activity(f"{kind}: {text}")
+        if kind == "result":
+            code = merged.get("exitCode")
+            self.result_code = code if isinstance(code, int) else None
+            usage = merged.get("usage") if isinstance(
+                merged.get("usage"), dict) else {}
+            changes = usage.get("codeChanges") if isinstance(
+                usage.get("codeChanges"), dict) else {}
+            files = changes.get("filesModified") or []
+            suffix = (f" — changed: {', '.join(map(str, files))}"
+                      if files else "")
+            return self._activity(
+                f"Done (exit {self.result_code}){suffix}"
+                if self.result_code is not None else "Done")
+        if kind in ("assistant.turn_end", "session.idle",
+                    "session.shutdown", "assistant.message_start",
+                    "assistant.streaming_delta"):
+            return self._flush_reasoning()
+        # Everything else (sub-agent events, usage, unknown types):
+        # show it raw rather than hiding it.
+        detail = _compact({k: v for k, v in merged.items()
+                           if k not in ("type", "id", "timestamp",
+                                        "parentId", "ephemeral")})
+        return self._activity(f"{kind}: {detail}" if detail else kind)
+
+    def _tool_event(self, kind: str, data: dict) -> list[dict]:
+        call_id = str(data.get("toolCallId") or "")
+        tool = data.get("tool") if isinstance(data.get("tool"), dict) \
+            else {}
+        name = (_first_str(data, ("toolName", "name"))
+                or _first_str(tool, ("name",))
+                or self._tool_names.get(call_id) or "tool")
+        if call_id:
+            self._tool_names[call_id] = name
+        if kind == "tool.execution_start":
+            args = data.get("arguments", data.get("input",
+                                                  data.get("args")))
+            detail = _compact(args)
+            return self._activity(f"▶ {name} {detail}".rstrip())
+        if kind == "tool.execution_complete":
+            error = data.get("error")
+            if isinstance(error, dict) and error.get("message"):
+                return self._activity(
+                    f"✗ {name}: {_compact(error['message'], 600)}")
+            result = data.get("result") if isinstance(
+                data.get("result"), dict) else {}
+            content = _first_str(result, ("content", "detailedContent")) \
+                or _first_str(data, ("content", "output", "text"))
+            mark = "✓" if data.get("success", True) else "✗"
+            lines = _clean(content).strip().splitlines()
+            events = self._activity(f"{mark} {name} done")
+            for line in lines[:40]:
+                events += self._activity(f"  {line}")
+            if len(lines) > 40:
+                events += self._activity(
+                    f"  … ({len(lines) - 40} more lines)")
+            return events
+        # Partial result / progress / shell output: raw, live.
+        content = _first_str(data, ("content", "output", "text",
+                                    "message", "deltaContent")) \
+            or _compact(data)
+        return self._activity(content)
+
+    def answer(self) -> str:
+        if self.final_answer:
+            return self.final_answer
+        return repair_mojibake(
+            _ANSI.sub("", "".join(self.answer_parts))).strip()
+
+
 def run_stream(request: str, memories: list[dict], goals: list[dict],
                timeout: int = 1800):
-    """Run Copilot, yielding output as it arrives.
+    """Run Copilot, yielding everything it does as it happens.
 
-    Events: {"type": "activity", "text": line} for progress (stderr lines
-    from Copilot, plus synthetic starting/working lines when it is quiet),
-    {"type": "chunk", "text": piece} for reply text from stdout as it is
-    produced, and finally {"type": "done", "code": int, "text": full}
-    where full is the complete reply to save/show. Raises
-    subprocess.TimeoutExpired on timeout, like run().
+    Streaming runs use Copilot's JSONL event stream (no -s silent
+    flag, which would suppress all activity): reasoning, plans, tool
+    calls and results arrive as {"type": "activity"} lines for the
+    thinking area, answer text as {"type": "chunk"} for live typing,
+    and finally {"type": "done", "code": int, "text": full} with the
+    clean final answer to save/show. Every stdout/stderr line is
+    forwarded live; there is no heartbeat spam (the UI shows one
+    elapsed timer). Raises subprocess.TimeoutExpired on timeout, and
+    re-raises a stream failure with no answer so the caller can fall
+    back to run() (e.g. an older CLI without --output-format json).
 
     Cross-platform: stdout/stderr are drained by reader threads feeding
     a queue — never selectors, which cannot watch pipes on Windows.
     """
     prompt = build_prompt(request, memories, goals)
-    cmd = build_command(prompt)
+    cmd = build_command(prompt, stream=True)
     if not copilot_available():
         log("copilot", "run skipped — Copilot CLI not installed/linked")
         yield {"type": "done", "code": 127, "text": INSTALL_HINT}
@@ -210,44 +509,62 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
     yield {"type": "activity", "text": "Starting Copilot…"}
     started = time.monotonic()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE)
+                            stderr=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, env=_child_env())
     events: queue.Queue = queue.Queue()
     readers = [
-        threading.Thread(target=_pipe_reader, args=(proc.stdout, "chunk",
+        threading.Thread(target=_pipe_reader, args=(proc.stdout, "stdout",
                                                      events),
                          daemon=True, name="rohost-copilot-stdout"),
-        threading.Thread(target=_pipe_reader, args=(proc.stderr, "activity",
+        threading.Thread(target=_pipe_reader, args=(proc.stderr, "stderr",
                                                      events),
                          daemon=True, name="rohost-copilot-stderr"),
     ]
     for reader in readers:
         reader.start()
     decoders = {kind: codecs.getincrementaldecoder("utf-8")("replace")
-                for kind in ("chunk", "activity")}
-    out_parts: list[str] = []
-    emitted = 0  # chars of repaired reply already yielded as chunks
-
-    def chunk_delta(final: bool = False) -> str:
-        # Repair mojibake on the whole reply so far and yield only the
-        # new part; hold back a trailing partial mojibake sequence
-        # (e.g. a lone "â") until the next chunk completes it.
-        nonlocal emitted
-        raw = "".join(out_parts)
-        if not final:
-            for tail in ("â€", "â", "Ã", "Â"):
-                if raw.endswith(tail):
-                    raw = raw[:-len(tail)]
-                    break
-        fixed = repair_mojibake(raw)
-        delta = fixed[emitted:]
-        emitted = len(fixed)
-        return delta
-
-    err_parts: list[str] = []
+                for kind in ("stdout", "stderr")}
+    parser = _EventParser()
+    out_buf = ""   # stdout not yet classified (JSON line vs plain text)
     err_line = ""
     stream_error: Exception | None = None
-    open_streams = {"chunk", "activity"}
-    last_output = last_heartbeat = time.monotonic()
+    open_streams = {"stdout", "stderr"}
+
+    def feed_stdout(text: str, final: bool = False):
+        """Yield events for stdout text, line by line for JSONL.
+
+        A buffer starting with "{" waits for its newline (one JSON
+        event per line); anything else is plain answer text and is
+        typed immediately, fragment by fragment.
+        """
+        nonlocal out_buf
+        out_buf += text
+        while out_buf:
+            stripped = out_buf.lstrip("\r\n")
+            if not stripped:
+                out_buf = ""
+                break
+            if stripped.startswith("{"):
+                if "\n" not in out_buf and not final:
+                    break  # wait for the rest of the JSON line
+                line, _, rest = out_buf.partition("\n")
+                out_buf = rest
+                parsed = parser.json_line(line)
+                if parsed is None:
+                    yield from parser.plain(line + "\n")
+                else:
+                    yield from parsed
+            else:
+                fragment, out_buf = out_buf, ""
+                yield from parser.plain(fragment)
+        if final and out_buf:
+            line, out_buf = out_buf, ""
+            parsed = parser.json_line(line)
+            if parsed is None:
+                yield from parser.plain(line)
+            else:
+                yield from parsed
+
     try:
         while open_streams:
             if time.monotonic() - started > timeout:
@@ -258,50 +575,33 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
             try:
                 kind, data = events.get(timeout=0.5)
             except queue.Empty:
-                now = time.monotonic()
-                if now - last_output >= 5 and now - last_heartbeat >= 5:
-                    last_heartbeat = now
-                    yield {"type": "activity",
-                           "text": f"Working… {now-started:.0f}s"}
-                continue
+                continue  # UI elapsed timer covers the quiet stretches
             if kind == "error":
                 failed_kind, exc = data
                 log("copilot", f"streaming {failed_kind} reader error: {exc}")
-                if failed_kind == "chunk" and stream_error is None:
+                if failed_kind == "stdout" and stream_error is None:
                     stream_error = exc
                 continue
             if data is None:  # EOF on this stream
                 open_streams.discard(kind)
                 tail = decoders[kind].decode(b"", final=True)
-                if kind == "chunk":
-                    out_parts.append(tail)
-                    delta = chunk_delta(final=True)
-                    if delta:
-                        yield {"type": "chunk", "text": delta}
-                elif kind == "activity" and (err_line + tail).strip():
-                    err_parts.append(err_line + tail)
-                    yield {"type": "activity",
-                           "text": repair_mojibake(
-                               (err_line + tail).strip())}
+                if kind == "stdout":
+                    yield from feed_stdout(tail, final=True)
+                elif (err_line + tail).strip():
+                    yield from parser._activity(err_line + tail)
                     err_line = ""
                 continue
-            last_output = time.monotonic()
             text = decoders[kind].decode(data)
             if not text:
                 continue
-            if kind == "chunk":
-                out_parts.append(text)
-                delta = chunk_delta()
-                if delta:
-                    yield {"type": "chunk", "text": delta}
+            if kind == "stdout":
+                yield from feed_stdout(text)
             else:
                 err_line += text
                 while "\n" in err_line:
                     line, err_line = err_line.split("\n", 1)
                     if line.strip():
-                        err_parts.append(line)
-                        yield {"type": "activity",
-                               "text": repair_mojibake(line.strip())}
+                        yield from parser._activity(line)
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -317,14 +617,21 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                 stream.close()
             except Exception:  # noqa: BLE001
                 pass
-    if stream_error is not None and not "".join(out_parts).strip():
-        # Nothing usable arrived: let the caller fall back to run().
-        raise stream_error
+    yield from parser.flush_plain()
+    out = parser.answer()
     code = proc.returncode or 0
-    out = repair_mojibake("".join(out_parts).strip())
+    if parser.result_code is not None:
+        code = parser.result_code
+    if not out and (stream_error is not None or code != 0):
+        # Nothing usable arrived (reader crash, or e.g. an older CLI
+        # rejecting --output-format json): let the caller fall back
+        # to the plain silent run() instead of showing a raw error.
+        raise stream_error or RuntimeError(
+            f"Copilot streaming run exited {code} with no answer")
     if not out:
-        out = repair_mojibake("\n".join(err_parts).strip())
+        out = "\n".join(parser.activity_parts).strip()
     log("copilot", f"streaming run finished in "
                    f"{time.monotonic()-started:.1f}s "
-                   f"(exit {code}, {len(out)} chars)")
+                   f"(exit {code}, {len(out)} chars, "
+                   f"{len(parser.activity_parts)} activity lines)")
     yield {"type": "done", "code": code, "text": out}

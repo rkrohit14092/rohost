@@ -13,15 +13,35 @@ from rohost.store import Store  # noqa: E402
 
 
 def fake_copilot(directory: Path) -> Path:
-    """A stand-in `copilot` binary that streams like the real CLI."""
+    """A stand-in `copilot` binary streaming JSONL events like the
+    real CLI with --output-format json: reasoning, a tool call and
+    its result interleaved with answer deltas. Plain -s runs (no
+    --output-format) print only the answer, like the real CLI."""
     script = directory / "copilot"
     script.write_text(
-        "#!/bin/sh\n"
-        "printf 'Reading files\\n' >&2\n"
-        "printf 'Hello '\n"
-        "sleep 0.4\n"
-        "printf 'from Copilot\\n'\n"
-        "printf 'Done thinking\\n' >&2\n")
+        "#!/usr/bin/env python3\n"
+        "import json, sys, time\n"
+        "if '--output-format' not in sys.argv:\n"
+        "    print('Hello from Copilot'); raise SystemExit(0)\n"
+        "def emit(kind, **data):\n"
+        "    print(json.dumps({'type': kind, 'data': data}), flush=True)\n"
+        "print('Reading files', file=sys.stderr, flush=True)\n"
+        "emit('session.start', selectedModel='fake-1')\n"
+        "emit('assistant.intent', intent='Say hello after checking')\n"
+        "emit('assistant.reasoning_delta',\n"
+        "     deltaContent='Checking the workspace first\\n')\n"
+        "emit('tool.execution_start', toolCallId='t1', toolName='view',\n"
+        "     arguments={'path': 'README.md'})\n"
+        "time.sleep(0.4)\n"
+        "emit('tool.execution_complete', toolCallId='t1', success=True,\n"
+        "     result={'content': 'README has 3 lines'})\n"
+        "emit('assistant.message_delta', deltaContent='Hello ')\n"
+        "time.sleep(0.2)\n"
+        "emit('assistant.message_delta', deltaContent='from Copilot')\n"
+        "emit('assistant.message', content='Hello from Copilot',\n"
+        "     toolRequests=[])\n"
+        "emit('result', exitCode=0)\n"
+        "print('Done thinking', file=sys.stderr, flush=True)\n")
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return directory
 
@@ -143,24 +163,40 @@ class StreamingTest(unittest.TestCase):
 
     def test_run_stream_chunks_activity_and_done(self):
         started = time.monotonic()
-        first_chunk_at = None
+        first_chunk_at = first_activity_at = None
         events = []
         for event in copilot.run_stream("say hello", [], []):
             events.append(event)
             if event["type"] == "chunk" and first_chunk_at is None:
                 first_chunk_at = time.monotonic() - started
+            if event["type"] == "activity" and \
+                    "view" in event["text"] and first_activity_at is None:
+                first_activity_at = time.monotonic() - started
         total = time.monotonic() - started
         chunks = [e["text"] for e in events if e["type"] == "chunk"]
         activity = [e["text"] for e in events if e["type"] == "activity"]
         done = [e for e in events if e["type"] == "done"]
         self.assertEqual("".join(chunks).strip(), "Hello from Copilot")
-        self.assertIn("Reading files", activity)
-        self.assertIn("Starting Copilot…", activity)
+        # EVERYTHING Copilot does is visible live in activity:
+        # stderr, session, plan, reasoning, tool call + result.
+        joined = "\n".join(activity)
+        for marker in ("Reading files", "Starting Copilot…",
+                       "Session started (fake-1)",
+                       "Plan: Say hello after checking",
+                       "Checking the workspace first",
+                       "▶ view", "README.md", "✓ view done",
+                       "README has 3 lines", "Done thinking"):
+            self.assertIn(marker, joined)
+        # no 5-second heartbeat spam
+        self.assertFalse(any(a.startswith("Working…") for a in activity))
+        # final answer is clean: no tool/activity markup in it
         self.assertEqual(done[0]["text"], "Hello from Copilot")
         self.assertEqual(done[0]["code"], 0)
-        # first chunk arrived while Copilot was still working
+        # activity and first chunk arrived while still working
+        self.assertIsNotNone(first_activity_at)
+        self.assertLess(first_activity_at, total - 0.4)
         self.assertIsNotNone(first_chunk_at)
-        self.assertLess(first_chunk_at, total - 0.2)
+        self.assertLess(first_chunk_at, total - 0.1)
 
     def test_chat_ask_stream_saves_final_full_reply(self):
         with mock.patch.object(webui, "quick_reply", return_value=None):

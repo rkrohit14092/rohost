@@ -209,7 +209,7 @@ header .status{font-size:13px;color:var(--muted)}
 .thinking summary::before{content:"›";font-size:15px;line-height:1;transition:transform .2s}
 .thinking[open] summary::before{transform:rotate(90deg)}
 .thinking-lines{padding:2px 13px 10px 30px;display:flex;flex-direction:column;gap:3px;
-  max-height:180px;overflow-y:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  max-height:300px;overflow-y:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   font-size:12px;white-space:pre-wrap;word-break:break-word}
 .msg-body{white-space:pre-wrap;word-break:break-word}
 .typing{display:inline-flex;gap:5px;padding:6px 2px;align-items:center}
@@ -829,6 +829,9 @@ function addStreamingMsg(){
       if(!last||last.dataset.label!==c.label){
         finishChips(chips);
         chips.appendChild(makeChip(c.icon,c.label));
+        /* activity is now a full live log: keep only recent chips,
+           every line stays readable in the thinking area below */
+        while(chips.children.length>6)chips.firstElementChild.remove();
       }
       const line=document.createElement('div');
       line.textContent=text;lines.appendChild(line);
