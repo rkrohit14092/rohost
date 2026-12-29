@@ -1067,10 +1067,39 @@ function revealCopy(msg){
   }
 }
 /* mascot working state while Rohost is thinking/streaming */
-let workingCount=0;
+let workingCount=0,workingSince=null,workingTimer=null;
 function setWorking(on){
   workingCount=Math.max(0,workingCount+(on?1:-1));
-  document.body.classList.toggle('working',workingCount>0);
+  const active=workingCount>0;
+  document.body.classList.toggle('working',active);
+  let ov=document.getElementById('working-overlay');
+  if(!ov){
+    ov=document.createElement('div');ov.id='working-overlay';
+    ov.style.cssText='position:fixed;inset:0;z-index:55;display:flex;'
+      +'align-items:center;justify-content:center;pointer-events:none;'
+      +'opacity:0;visibility:hidden;transition:.25s';
+    const card=document.createElement('div');
+    card.style.cssText='text-align:center;padding:26px 38px;border-radius:30px;'
+      +'background:rgba(30,30,30,.88);border:1px solid rgba(255,255,255,.14);'
+      +'box-shadow:0 24px 70px rgba(0,0,0,.5);backdrop-filter:blur(10px);color:#f5f5f7';
+    const m=document.querySelector('.mascot');
+    if(m){const c=m.cloneNode(true);c.style.cssText='width:104px;height:104px';card.appendChild(c);}
+    const label=document.createElement('div');label.id='working-label';
+    label.textContent='Rohost is working…';
+    label.style.cssText='font-size:17px;font-weight:650;margin-top:6px';
+    const el=document.createElement('div');el.id='working-elapsed';
+    el.textContent='0s';el.style.cssText='opacity:.65;font-size:13.5px';
+    card.append(label,el);ov.appendChild(card);document.body.appendChild(ov);
+  }
+  ov.style.opacity=active?'1':'0';
+  ov.style.visibility=active?'visible':'hidden';
+  if(active&&!workingSince){
+    workingSince=Date.now();
+    workingTimer=setInterval(()=>{
+      const el=document.getElementById('working-elapsed');
+      if(el)el.textContent=Math.round((Date.now()-workingSince)/1000)+'s';
+    },500);
+  }else if(!active){workingSince=null;clearInterval(workingTimer);}
 }
 function addTyping(){
   setWorking(true);
@@ -1727,6 +1756,7 @@ def render_page() -> str:
 
 
 _login = {"running": False, "output": []}
+_login_lock = threading.Lock()
 
 
 _last_copilot_state: str | None = None
@@ -1846,6 +1876,11 @@ def copilot_status() -> dict:
 
 
 def start_copilot_login() -> dict:
+    with _login_lock:
+        return _start_copilot_login()
+
+
+def _start_copilot_login() -> dict:
     if _login["running"]:
         log("copilot", "link already in progress")
         return {"running": True, "output": _login["output"]}
@@ -1863,8 +1898,15 @@ def start_copilot_login() -> dict:
                                     stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True,
                                     encoding="utf-8", errors="replace")
+            import time as _t
+            deadline = _t.monotonic() + 900
             for line in proc.stdout:
-                _login["output"].append(line.rstrip())
+                _login["output"] = (_login["output"] + [line.rstrip()])[-200:]
+                if _t.monotonic() > deadline:
+                    proc.kill()
+                    _login["output"].append(
+                        "Login timed out after 15 minutes — try again.")
+                    break
             proc.wait()
             _login["output"].append(
                 "Done." if proc.returncode == 0 else
@@ -2290,6 +2332,10 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
         return 1
     store = Store()
     try:
+        store.expire_stale()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from .browser import log_readiness
         log_readiness()
     except Exception:  # noqa: BLE001 — never block startup
@@ -2311,7 +2357,26 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
         def log_error(self, format, *args):  # noqa: A002
             log("http", "error: " + (format % args))
 
+        def _guard(self) -> bool:
+            # Localhost binding alone does not stop a visited web page
+            # POSTing here (CSRF) or DNS rebinding reading replies.
+            host = (self.headers.get("Host") or "").split(":")[0].lower()
+            if host not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+                self._json({"error": "forbidden host"}, 403)
+                return False
+            origin = self.headers.get("Origin") or ""
+            if origin:
+                from urllib.parse import urlparse as _up
+                oh = (_up(origin).hostname or "").lower()
+                if oh not in ("127.0.0.1", "localhost", "::1"):
+                    self._json({"error": "forbidden origin"}, 403)
+                    return False
+            return True
+
         def _no_cache(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             # Never let the browser cache the page or API replies:
             # after an update, a cached page looks exactly like
             # "the update did nothing".
@@ -2344,6 +2409,8 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
             return None
 
         def do_GET(self):
+            if not self._guard():
+                return
             path = urlparse(self.path).path
             if path == "/api/version":
                 self._json(build_info())
@@ -2354,10 +2421,14 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                     base = home() / sub
                     if base.exists():
                         for f in sorted(base.rglob("*")):
-                            if f.is_file():
+                            if f.is_file() and not f.is_symlink():
+                                try:
+                                    size = f.stat().st_size
+                                except OSError:
+                                    continue
                                 files.append({"name": f.name,
                                               "path": str(f.relative_to(home())),
-                                              "size": f.stat().st_size})
+                                              "size": size})
                 self._send(json.dumps({"files": files[:100]}).encode("utf-8"),
                            "application/json; charset=utf-8")
             elif path == "/api/copilot":
@@ -2396,17 +2467,45 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                     self._json({"error": "conversation not found"}, 404)
                 else:
                     self._json({"chat": chat})
+            elif path.startswith("/api/"):
+                self._json({"error": "not found"}, 404)
             else:
                 self._send(render_page().encode("utf-8"),
                            "text/html; charset=utf-8")
 
         def do_POST(self):
+            if not self._guard():
+                return
+            try:
+                self._post()
+            except Exception as e:  # noqa: BLE001 — never drop the socket
+                log("http", f"POST error: {e}")
+                try:
+                    self._json({"error": "Rohost could not handle that "
+                                         "request. See terminal log."}, 500)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def _post(self):
             if self.path.startswith("/api/upload"):
                 data = {}
             else:
-                length = int(self.headers.get("Content-Length", 0))
-                data = json.loads((self.rfile.read(length) or b"{}")
-                              .decode("utf-8", "replace"))
+                try:
+                    length = int(self.headers.get("Content-Length", 0))
+                except ValueError:
+                    length = 0
+                if length < 0 or length > 2_000_000:
+                    self._json({"error": "request too large"}, 413)
+                    return
+                try:
+                    data = json.loads((self.rfile.read(length) or b"{}")
+                                      .decode("utf-8", "replace"))
+                except ValueError:
+                    self._json({"error": "invalid JSON"}, 400)
+                    return
+                if not isinstance(data, dict):
+                    self._json({"error": "expected a JSON object"}, 400)
+                    return
             path = urlparse(self.path).path
             if path == "/api/settings/model":
                 self._json(set_model_settings(data.get("model", ""),
@@ -2422,13 +2521,21 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
             elif (self._chat_route() is not None
                   and self._chat_route()[1] == ["messages"]):
                 cid, _tail = self._chat_route()
+                role = data.get("role", "assistant")
+                if role not in ("user", "assistant") or not isinstance(
+                        data.get("text"), str):
+                    self._json({"error": "role/text invalid"}, 400)
+                    return
                 saved = store.conversation_add_message(
-                    cid, data.get("role", "assistant"),
-                    data.get("text", ""))
+                    cid, role, data.get("text", ""))
                 if saved is None:
                     self._json({"error": "conversation not found"}, 404)
                 else:
                     self._json({"message": saved, "conversation_id": cid})
+            elif path in ("/api/ask/stream", "/api/ask") and not str(
+                    data.get("text") or "").strip():
+                self._json({"error": "message is empty"}, 400)
+                return
             elif path == "/api/ask/stream":
                 # Server-sent events: activity + chunk events as Copilot
                 # produces them, then done with the full saved reply.
@@ -2460,7 +2567,10 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                                       ("id", "title", "created", "updated",
                                        "message_count")} if chat else None)})
             elif path == "/api/approve":
-                decided = store.approval_decide(data["id"], bool(data["approve"]))
+                if not isinstance(data.get("id"), int):
+                    self._json({"error": "approval id required"}, 400)
+                    return
+                decided = store.approval_decide(data["id"], bool(data.get("approve")))
                 reply = "denied"
                 if decided and decided["status"] == "approved":
                     a = decided["payload"]
@@ -2487,11 +2597,26 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
             elif self.path.startswith("/api/upload"):
                 from .layout import init_layout
                 from .store import home
-                name = parse_qs(urlparse(self.path).query)["name"][0]
-                dest = init_layout(home()) / "workspace" / "user" / name
-                blob = self.rfile.read(
-                    int(self.headers.get("Content-Length", 0)))
+                from pathlib import Path as _P
+                raw = (parse_qs(urlparse(self.path).query)
+                       .get("name") or ["file"])[0]
+                name = _P(raw.replace("\\", "/")).name.strip() or "file"
+                try:
+                    length = int(self.headers.get("Content-Length", 0))
+                except ValueError:
+                    length = 0
+                if length > 50_000_000:
+                    self._json({"error": "file too large (50 MB max)"}, 413)
+                    return
+                blob = self.rfile.read(max(0, length))
+                folder = init_layout(home()) / "workspace" / "user"
+                dest = folder / name
+                stem, suffix, n = dest.stem, dest.suffix, 1
+                while dest.exists():
+                    dest = folder / f"{stem} ({n}){suffix}"
+                    n += 1
                 dest.write_bytes(blob)
+                name = dest.name
                 log("upload", f"{name} saved ({len(blob)} bytes)")
                 self._send(json.dumps({"saved": str(dest)}).encode("utf-8"),
                            "application/json; charset=utf-8")
@@ -2526,10 +2651,16 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                     _approved_folders()
                 self._json({"ok": bool(folder),
                             "approved_folders": folders})
+            elif path == "/api/notifications/read":
+                self._json({"ok": True,
+                            "marked": store.notifications_mark_read()})
             elif path == "/api/remember":
-                store.remember(data.get("text", ""))
-                log("memory", f"remembered "
-                              f"({len(data.get('text', ''))} chars)")
+                text = data.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    self._json({"error": "text required"}, 400)
+                    return
+                store.remember(text.strip())
+                log("memory", f"remembered ({len(text)} chars)")
                 self._send(b'{"ok":true}', "application/json; charset=utf-8")
             else:
                 self.send_response(404)
@@ -2537,6 +2668,8 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                 self.end_headers()
 
         def do_DELETE(self):
+            if not self._guard():
+                return
             route = self._chat_route()
             if route is not None and not route[1]:
                 if store.conversation_delete(route[0]):

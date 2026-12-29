@@ -52,7 +52,12 @@ def cmd_tick(store, args) -> int:
     memories, goals = _context(store)
     from .local_brain import brain, run_local
     import os as _os
-    cap = int(_os.environ.get("ROHOST_DAILY_RUN_CAP", "50"))
+    from .config import get as _cfg
+    try:
+        cap = int(_cfg("daily_run_cap", "50"))
+    except ValueError:
+        log("schedule", "daily_run_cap is not a number — using 50")
+        cap = 50
     today = store.runs_today()
     for job in due:
         if today >= cap:
@@ -62,8 +67,12 @@ def cmd_tick(store, args) -> int:
         today += 1
         runner = run_local if brain() == "local" else copilot.run
         log("schedule", f"job #{job['id']} '{job['name']}' started")
-        code, out = runner(job["prompt"], memories, goals,
-                           dry_run=args.dry_run)
+        try:
+            code, out = runner(job["prompt"], memories, goals,
+                               dry_run=args.dry_run)
+        except Exception as e:  # one bad job must not kill daemon/rest
+            code, out = 1, f"job failed: {e}"
+            log("schedule", f"job #{job['id']} '{job['name']}' FAILED: {e}")
         status = "ok" if code == 0 else f"failed({code})"
         if not args.dry_run:
             store.run_record(job["id"], status, out[:4000])
@@ -159,7 +168,18 @@ def main(argv=None) -> int:
                    help="install systemd user service (daemon auto-start)")
 
     args = p.parse_args(argv)
-    store = Store()
+    # Repair/inspection commands must work even if the home/DB is
+    # broken, so they don't construct Store first.
+    store = None
+    if args.cmd not in ("doctor", "config", "skills", "vault",
+                        "connectors", "login", "install-service"):
+        try:
+            store = Store()
+        except Exception as e:
+            print(f"Rohost home/database problem: {e}\n"
+                  "Run `rohost doctor`, or point home elsewhere: "
+                  "rohost config home <path>")
+            return 1
 
     if args.cmd == "init":
         init_layout()
@@ -176,7 +196,11 @@ def main(argv=None) -> int:
             print(copilot.INSTALL_HINT); return 1
         print("Signing in to Copilot — your corporate license "
               "account. Memory/storage stay local; Copilot is the brain.")
-        return subprocess.run(["copilot", "login"]).returncode
+        try:
+            return subprocess.run(["copilot", "login"]).returncode
+        except OSError as e:
+            print(f"Could not start Copilot login: {e}")
+            return 1
     if args.cmd == "doctor":
         from .doctor import run_doctor
         return run_doctor()
@@ -186,8 +210,12 @@ def main(argv=None) -> int:
         print("remembered #" + str(store.remember(" ".join(args.text), args.tags)))
         return 0
     if args.cmd == "recall":
-        for m in store.recall(" ".join(args.query)):
+        rows = store.recall(" ".join(args.query))
+        for m in rows:
             print(f"#{m['id']} {m['text']}")
+        if not rows:
+            print("Nothing remembered yet." if not args.query
+                  else "No memories match that.")
         return 0
     if args.cmd == "goal":
         if args.gcmd == "add":
@@ -196,17 +224,23 @@ def main(argv=None) -> int:
             ws = goal_workspace(title, args.detail)
             print(f"goal #{gid} workspace {ws}")
         elif args.gcmd == "list":
+            if not store.goal_list():
+                print("No active goals. Add one: rohost goal add <title>")
             for g_ in store.goal_list():
                 print(f"#{g_['id']} {g_['title']}" +
                       (f" — {g_['detail']}" if g_["detail"] else ""))
         elif args.gcmd == "done":
-            print("done" if store.goal_done(args.id) else "no such goal")
+            ok = store.goal_done(args.id)
+            print("done" if ok else "no such active goal")
+            return 0 if ok else 1
         return 0
     if args.cmd == "schedule":
         if args.scmd == "add":
             sid = store.schedule_add(args.name, " ".join(args.prompt), args.schedule)
             print(f"scheduled #{sid}")
         else:
+            if not store.schedule_list():
+                print("Nothing scheduled yet.")
             for j in store.schedule_list():
                 print(f"#{j['id']} {j['name']} [{j['schedule']}] "
                       f"next {j['next_run'][:16]} — {j['prompt']}")
@@ -214,26 +248,31 @@ def main(argv=None) -> int:
     if args.cmd == "tick":
         return cmd_tick(store, args)
     if args.cmd == "daemon":
-        log("daemon", f"running (tick every {args.interval}s); "
+        interval = max(5, args.interval)
+        log("daemon", f"running (tick every {interval}s); "
                       "Ctrl-C to stop")
         try:
             while True:
-                cmd_tick(store, argparse.Namespace(dry_run=False))
-                time.sleep(args.interval)
+                try:
+                    cmd_tick(store, argparse.Namespace(dry_run=False))
+                except Exception as e:  # daemon must survive a bad tick
+                    log("daemon", f"tick error (continuing): {e}")
+                time.sleep(interval)
         except KeyboardInterrupt:
             return 0
     if args.cmd == "mcp":
         serve(store)
         return 0
     if args.cmd == "backup":
-        print(backup())
-        return 0
+        out = backup()
+        print(out)
+        return 1 if out.startswith("backup failed") else 0
     if args.cmd in ("browse", "browser-login"):
         from .browser import browse
         import json as _json
-        print(_json.dumps(browse(args.url, headed=args.cmd == "browser-login"),
-                          indent=2)[:4000])
-        return 0
+        result = browse(args.url, headed=args.cmd == "browser-login")
+        print(_json.dumps(result, indent=2)[:4000])
+        return 1 if "error" in result else 0
     if args.cmd == "app":
         from .app import run_app
         return run_app()
@@ -241,9 +280,15 @@ def main(argv=None) -> int:
         from .nodeui import run_ui
         return run_ui(port=args.port)
     if args.cmd == "approvals":
+        if args.decision and not args.id:
+            print("Usage: rohost approvals approve|deny <id>")
+            return 2
         if args.decision and args.id:
             d = store.approval_decide(args.id, args.decision == "approve")
-            print(d)
+            if d is None:
+                print(f"No pending approval #{args.id}.")
+                return 1
+            print(f"#{d['id']} {d['status']}: {d['action']}")
             if d and d["status"] == "approved":
                 a = d["payload"]
                 if a.get("_waiting"):
@@ -252,15 +297,20 @@ def main(argv=None) -> int:
                 elif store.approval_claim(args.id):
                     from .browser import browse
                     result = browse(
-                        a["url"], action=a.get("action", "click"),
+                        a.get("url", ""), action=a.get("action", "click"),
                         selector=a.get("selector", ""),
                         value=a.get("value", ""), confirm=True)
                     store.approval_finish(args.id,
                                           ok="error" not in result)
                     print(result)
         else:
-            for a in store.approval_list():
-                print(f"#{a['id']} {a['action']} {a['payload']}")
+            rows = store.approval_list()
+            for a in rows:
+                p = a["payload"] or {}
+                print(f"#{a['id']} {a['action']} "
+                      f"{p.get('description') or p.get('url') or ''}")
+            if not rows:
+                print("Nothing waiting for your permission.")
         return 0
     if args.cmd == "setup":
         from .proactive import enable
@@ -277,20 +327,31 @@ def main(argv=None) -> int:
         print("Copilot linked." if linked else
               "Link Copilot once: rohost login  "
               "(or set COPILOT_GITHUB_TOKEN on a headless VM)")
-        print("Background: rohost install-service && "
-              "systemctl --user enable --now rohost")
+        import platform as _pf
+        if _pf.system() == "Windows":
+            print("Background: keep `rohost daemon` running, or add it "
+                  "to Windows Task Scheduler.")
+        else:
+            print("Background: rohost install-service, then "
+                  "systemctl --user enable --now rohost")
         print("Chat UI: rohost ui")
         return 0
     if args.cmd == "connectors":
         from .connectors import PRESETS, connect, servers
         if args.preset:
-            print("connected" if connect(args.preset)
-                  else f"unknown preset; choose: {', '.join(PRESETS)}")
+            if args.preset not in PRESETS:
+                print(f"unknown preset; choose: {', '.join(PRESETS)}")
+                return 2
+            if not connect(args.preset):
+                print("Could not update mcp-config.json (see log); "
+                      "it was left untouched.")
+                return 1
+            print("connected")
         print("MCP connectors available to Rohost via Copilot:")
         for name in servers() or {}:
             print(f"  - {name}")
         if not servers():
-            print("  (none yet — rohost connect github)")
+            print("  (none yet — add one: rohost connectors github)")
         return 0
     if args.cmd == "delegate":
         from concurrent.futures import ThreadPoolExecutor
@@ -317,12 +378,19 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "config":
         from .config import CONFIG_PATH, load, set_value
-        if args.key and args.value:
-            set_value(args.key, args.value)
+        if args.key and args.value is not None:
+            try:
+                set_value(args.key, args.value)
+            except ValueError as e:
+                print(e)
+                return 2
             print(f"{args.key} = {args.value}  (saved to {CONFIG_PATH})")
+        elif args.key:
+            print(f"{args.key} = {load().get(args.key, '(not set)')}")
         else:
             print(f"settings file: {CONFIG_PATH}")
-            print(f"home = {home()}")
+            from .config import get as _get
+            print(f"home = {_get('home', '(default ~/.rohost)')}")
             for k, v in sorted(load().items()):
                 print(f"{k} = {v}")
             print("set: rohost config home <path> | daily_run_cap <n> | "
@@ -330,6 +398,9 @@ def main(argv=None) -> int:
                   "model auto | effort low")
         return 0
     if args.cmd == "vault":
+        if not args.name:
+            print("Usage: rohost vault set|check|delete <name>")
+            return 2
         from .vault import vault_delete, vault_get, vault_set
         if args.action == "set":
             import getpass
@@ -340,10 +411,12 @@ def main(argv=None) -> int:
                   "refusing plain-text storage")
             return 0 if ok else 1
         if args.action == "delete":
-            print("deleted" if vault_delete(args.name) else "not found")
-            return 0
-        print("present" if vault_get(args.name) else "absent")
-        return 0
+            ok = vault_delete(args.name)
+            print("deleted" if ok else "not found")
+            return 0 if ok else 1
+        present = bool(vault_get(args.name))
+        print("present" if present else "absent")
+        return 0 if present else 1
     if args.cmd == "skills":
         from .skills import builtin_skills, persona_files
         init_layout()
@@ -362,10 +435,18 @@ def main(argv=None) -> int:
               "daemon will run them and notify you")
         return 0
     if args.cmd == "notify":
+        if not store.notification_list():
+            print("No notifications yet.")
         for n in store.notification_list():
             print(f"[{n['created']}] {n['title']}\n{n['body']}\n")
         return 0
     if args.cmd == "install-service":
+        import platform as _pf
+        if _pf.system() != "Linux":
+            print("install-service is for Linux (systemd). On this "
+                  "system, run `rohost daemon` at login instead "
+                  "(Windows Task Scheduler / macOS LaunchAgent).")
+            return 1
         import shutil, sys
         unit_dir = pathlib.Path.home() / ".config/systemd/user"
         unit_dir.mkdir(parents=True, exist_ok=True)
@@ -385,5 +466,15 @@ def main(argv=None) -> int:
     return 2
 
 
+def _main_safe(argv=None) -> int:
+    try:
+        return main(argv)
+    except (ValueError, KeyError) as e:
+        print(f"Error: {e}")
+        return 2
+    except BrokenPipeError:
+        return 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_main_safe())

@@ -456,6 +456,17 @@ def fill_signin(url: str, username: str, password: str) -> dict:
 # Public operations
 # --------------------------------------------------------------------------
 
+def _disk_takeover() -> bool:
+    """Takeover may have been requested in the UI process while
+    browsing runs in the MCP process: check the mirrored state."""
+    try:
+        import json as _j
+        data = _j.loads(_state_file().read_text(encoding="utf-8"))
+        return bool(data.get("takeover"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def browse(url: str, action: str = "open", selector: str = "",
            value: str = "", confirm: bool = False,
            headed: bool = False, screenshot: str = "") -> dict:
@@ -465,10 +476,15 @@ def browse(url: str, action: str = "open", selector: str = "",
     click/type require confirm=True (user approved this exact action).
     The session stays open afterwards for the live UI panel.
     """
+    from urllib.parse import urlparse as _up
+    if _up(url or "").scheme not in ("http", "https"):
+        return {"error": "only http/https URLs can be opened"}
+    if action not in ("open", "click", "type", "press-enter"):
+        return {"error": f"unknown browser action {action!r}"}
     if action in ("click", "type", "press-enter") and not confirm:
         return {"error": "approval required: ask the user, then retry "
                          "with confirm=true"}
-    if _state["takeover"] and not headed:
+    if (_state["takeover"] or _disk_takeover()) and not headed:
         _record("paused", "agent action blocked during takeover")
         return {"error": "paused: you have taken over the browser. "
                          "Hand it back in the browser panel to resume."}

@@ -52,8 +52,11 @@ def detect_signin(url: str, title: str = "",
     password field appears after a first username step."""
     if has_password:
         return True
-    return bool(_SIGNIN_RE.search(url or "")
-                or _SIGNIN_RE.search(title or ""))
+    path = urlparse(url or "").path.lower()
+    if re.search(r"/(login|signin|sign-in|auth|sso)(/|$)", path):
+        return True
+    return bool(re.search(r"^\s*(sign in|log in|login)\b",
+                          title or "", re.IGNORECASE))
 
 
 # --------------------------------------------------------------------------

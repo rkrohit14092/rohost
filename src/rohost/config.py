@@ -26,7 +26,12 @@ def load() -> dict:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
-            settings[key.strip()] = value.strip().strip('"').strip("'")
+            v = value.strip()
+            if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+                v = v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+            else:
+                v = v.strip("'")
+            settings[key.strip()] = v
     return settings
 
 
@@ -35,9 +40,22 @@ def get(key: str, default: str = "") -> str:
     return env if env is not None else load().get(key, default)
 
 
+KNOWN_KEYS = {"home", "daily_run_cap", "quiet_hours", "notify_webhook",
+              "role", "model", "effort"}
+
+
+def _escape(value: str) -> str:
+    return (str(value).replace("\\", "\\\\").replace('"', '\\"')
+            .replace("\n", " ").replace("\r", " "))
+
+
 def set_value(key: str, value: str) -> None:
+    if key not in KNOWN_KEYS:
+        raise ValueError(
+            f"Unknown setting {key!r}. Known: {', '.join(sorted(KNOWN_KEYS))}")
     settings = load()
-    settings[key] = value
+    settings[key] = str(value)
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text("\n".join(
-        f'{k} = "{v}"' for k, v in sorted(settings.items())) + "\n", encoding="utf-8")
+        f'{k} = "{_escape(v)}"' for k, v in sorted(settings.items())
+        if k in KNOWN_KEYS) + "\n", encoding="utf-8")

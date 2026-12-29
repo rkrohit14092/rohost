@@ -189,7 +189,9 @@ def handle(store: Store, msg: dict) -> dict | None:
     elif method == "tools/list":
         result = {"tools": TOOLS}
     elif method == "tools/call":
-        p = msg.get("params", {})
+        p = msg.get("params") or {}
+        if not isinstance(p, dict):
+            p = {}
         try:
             text = call_tool(store, p["name"], p.get("arguments", {}))
             result = {"content": [{"type": "text", "text": text}]}
@@ -220,6 +222,8 @@ def serve(store: Store | None = None, stdin=None, stdout=None) -> None:
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if not isinstance(msg, dict):
             continue
         resp = handle(store, msg)
         if resp is not None:

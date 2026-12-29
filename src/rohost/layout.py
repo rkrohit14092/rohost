@@ -114,7 +114,8 @@ never overwritten.
                  "## Preferences\n\n## Commitments\n",
     "memory/people/INDEX.md": "# People Index\n",
     "memory/groups/INDEX.md": "# Groups Index\n",
-    ".gitignore": "rohost.db\n*.db-journal\n",
+    ".gitignore": ("rohost.db\n*.db*\nbrowser-profile/\nsignins.json\n"
+                     "rohost.log\nbrowser-state.json\nbrowser-shot.png\n"),
 }
 
 DIRS = ["memory/people", "memory/groups", "workspace/goals",
@@ -144,6 +145,17 @@ def init_layout(base: Path | None = None) -> Path:
         if not p.exists():
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content, encoding="utf-8")
+        elif rel == ".gitignore":
+            try:
+                current = p.read_text(encoding="utf-8", errors="replace")
+                missing = [ln for ln in content.splitlines()
+                           if ln and ln not in current.splitlines()]
+                if missing:
+                    p.write_text(current.rstrip() + "\n"
+                                 + "\n".join(missing) + "\n",
+                                 encoding="utf-8")
+            except OSError:
+                pass
         elif rel in LEGACY_TEMPLATES:
             try:
                 current = p.read_text(encoding="utf-8", errors="replace")
@@ -200,14 +212,25 @@ def backup(message: str = "rohost backup", base: Path | None = None) -> str:
         return subprocess.run(["git", "-C", str(base), *args],
                               capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
+    import shutil
+    if not shutil.which("git"):
+        return "backup failed: git is not installed"
     if not (base / ".git").exists():
-        git("init", "-q", "-b", "main")
-    git("add", "-A")
+        r = git("init", "-q", "-b", "main")
+        if r.returncode != 0:
+            return f"backup failed: {r.stderr.strip()[:200]}"
+    r = git("add", "-A")
+    if r.returncode != 0:
+        return f"backup failed: {r.stderr.strip()[:200]}"
+    # Belt and braces: never commit browser cookies / sign-in index
+    git("rm", "-r", "--cached", "-q", "--ignore-unmatch",
+        "browser-profile", "signins.json", "rohost.log")
     proc = git("-c", "user.name=Rohost",
                "-c", "user.email=rohost@localhost",
                "commit", "-qm", message)
-    if proc.returncode != 0 and "nothing to commit" in (
-            proc.stdout + proc.stderr):
-        return "nothing new to back up"
+    if proc.returncode != 0:
+        if "nothing to commit" in (proc.stdout + proc.stderr):
+            return "nothing new to back up"
+        return f"backup failed: {(proc.stderr or proc.stdout).strip()[:200]}"
     head = git("log", "--oneline", "-1").stdout.strip()
     return f"backed up: {head}"

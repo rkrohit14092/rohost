@@ -72,7 +72,11 @@ class Store:
         # Rohost home (chats/<id>.md) for the default location.
         self.base = Path(self.db_path).parent
         self._chat_lock = threading.RLock()
-        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._lock = threading.RLock()
+        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False,
+                                    timeout=30)
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA busy_timeout=30000")
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
         # Migration for databases created before session reuse.
@@ -83,6 +87,39 @@ class Store:
                 "ALTER TABLE conversations ADD COLUMN "
                 "copilot_session TEXT NOT NULL DEFAULT ''")
         self.conn.commit()
+
+    def __getattribute__(self, name):
+        # One shared connection + ThreadingHTTPServer: serialise every
+        # public method so concurrent polls/writes cannot corrupt or
+        # lose data (InterfaceError / dropped memories).
+        attr = super().__getattribute__(name)
+        if name.startswith("_") or name not in vars(type(self)):
+            return attr
+        lock = super().__getattribute__("_lock")
+        def wrapped(*a, **kw):
+            with lock:
+                return attr(*a, **kw)
+        return wrapped
+
+    def expire_stale(self) -> int:
+        """Startup sweep: approvals/sign-ins left pending by a previous
+        process have no waiter — expire them instead of lying."""
+        n = 0
+        for table in ("approvals", "signin_requests"):
+            cur = self.conn.execute(
+                f"UPDATE {table} SET status='expired' "
+                "WHERE status IN ('pending','executing','approved')")
+            n += cur.rowcount
+        self.conn.commit()
+        if n:
+            log("store", f"expired {n} stale approval/sign-in card(s) "
+                         "from a previous run")
+        return n
+
+    def notifications_mark_read(self) -> int:
+        cur = self.conn.execute("UPDATE notifications SET read=1 WHERE read=0")
+        self.conn.commit()
+        return cur.rowcount
 
     # -- memory ---------------------------------------------------------
     def remember(self, text: str, tags: str = "") -> int:
@@ -96,9 +133,11 @@ class Store:
     def recall(self, query: str = "", limit: int = 20) -> list[dict]:
         if query:
             rows = self.conn.execute(
-                "SELECT * FROM memories WHERE text LIKE ? OR tags LIKE ? "
+                "SELECT * FROM memories WHERE text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' "
                 "ORDER BY id DESC LIMIT ?",
-                (f"%{query}%", f"%{query}%", limit)).fetchall()
+                (f"%{query.replace(chr(92), chr(92)*2).replace('%', chr(92)+'%').replace('_', chr(92)+'_')}%",
+                 f"%{query.replace(chr(92), chr(92)*2).replace('%', chr(92)+'%').replace('_', chr(92)+'_')}%",
+                 limit)).fetchall()
         else:
             rows = self.conn.execute(
                 "SELECT * FROM memories ORDER BY id DESC LIMIT ?",
@@ -300,9 +339,16 @@ class Store:
         rows = self.conn.execute(
             "SELECT * FROM approvals WHERE status=? ORDER BY id",
             (status,)).fetchall()
-        return [{"id": r["id"], "action": r["action"],
-                 "payload": _j.loads(r["payload"]), "status": r["status"]}
-                for r in rows]
+        out = []
+        for r in rows:
+            try:
+                payload = _j.loads(r["payload"] or "{}")
+            except Exception:
+                payload = {}
+            out.append({"id": r["id"], "action": r["action"],
+                        "payload": payload if isinstance(payload, dict) else {},
+                        "status": r["status"]})
+        return out
 
     def approval_status(self, aid: int) -> str | None:
         """Current status of one approval (fresh read: the decision
@@ -341,9 +387,13 @@ class Store:
         if not row:
             log("approval", f"#{aid} decide ignored — not pending")
             return None
-        self.conn.execute("UPDATE approvals SET status=? WHERE id=?",
-                          ("approved" if approve else "denied", aid))
+        cur = self.conn.execute(
+            "UPDATE approvals SET status=? WHERE id=? AND status='pending'",
+            ("approved" if approve else "denied", aid))
         self.conn.commit()
+        if cur.rowcount == 0:
+            log("approval", f"#{aid} decide lost race — already decided")
+            return None
         log("approval", f"#{aid} {'approved' if approve else 'denied'}: "
                         f"{row['action']}")
         return {"id": aid, "action": row["action"],
@@ -421,7 +471,7 @@ class Store:
 
     def goal_done(self, goal_id: int) -> bool:
         cur = self.conn.execute(
-            "UPDATE goals SET status='done' WHERE id=?", (goal_id,))
+            "UPDATE goals SET status='done' WHERE id=? AND status='active'", (goal_id,))
         self.conn.commit()
         return cur.rowcount > 0
 
@@ -448,7 +498,14 @@ class Store:
         return [dict(r) for r in rows]
 
     def schedule_advance(self, schedule_id: int, schedule: str) -> None:
-        nxt = next_run(schedule)
+        try:
+            nxt = next_run(schedule)
+        except ValueError:
+            # Legacy past 'once' / every-0 job: disable, never refire.
+            self.conn.execute(
+                "UPDATE schedules SET enabled=0 WHERE id=?", (schedule_id,))
+            self.conn.commit()
+            return
         self.conn.execute("UPDATE schedules SET next_run=? WHERE id=?",
                           (nxt.isoformat(), schedule_id))
         self.conn.commit()
@@ -468,18 +525,28 @@ def next_run(schedule: str, after: datetime | None = None) -> datetime:
     after = after or _now()
     s = schedule.strip().lower()
     m = re.fullmatch(r"daily (\d{1,2}):(\d{2})", s)
+    if m and (int(m.group(1)) > 23 or int(m.group(2)) > 59):
+        raise ValueError(f"Invalid time in schedule {schedule!r} (use HH:MM, 24h).")
     if m:
         cand = after.replace(hour=int(m.group(1)), minute=int(m.group(2)),
                              second=0, microsecond=0)
         return cand if cand > after else cand + timedelta(days=1)
     m = re.fullmatch(r"every (\d+)(m|h)", s)
     if m:
+        if int(m.group(1)) < 1:
+            raise ValueError("Interval must be at least 1 (e.g. 'every 30m').")
         delta = timedelta(minutes=int(m.group(1))) if m.group(2) == "m" \
             else timedelta(hours=int(m.group(1)))
         return after + delta
     m = re.fullmatch(r"once (\d{4}-\d{2}-\d{2}) (\d{1,2}:\d{2})", s)
     if m:
-        return datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}").astimezone()
+        when = datetime.fromisoformat(
+            f"{m.group(1)}T{m.group(2)}").astimezone()
+        if when <= after:
+            raise ValueError(
+                f"That time is in the past ({schedule!r}); "
+                "pick a future date/time.")
+        return when
     raise ValueError(
         f"Unknown schedule {schedule!r}. Use 'daily HH:MM', 'every 30m', "
         "'every 6h', or 'once YYYY-MM-DD HH:MM'.")

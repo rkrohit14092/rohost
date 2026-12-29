@@ -29,14 +29,16 @@ PRESETS = {
 def load_config() -> dict:
     if CONFIG.exists():
         try:
-            return json.loads(CONFIG.read_text(encoding="utf-8", errors="replace"))
+            data = json.loads(CONFIG.read_text(encoding="utf-8", errors="replace"))
         except json.JSONDecodeError:
             return {}
+        return data if isinstance(data, dict) else {}
     return {}
 
 
 def servers() -> dict:
-    return load_config().get("mcpServers", {})
+    found = load_config().get("mcpServers", {})
+    return found if isinstance(found, dict) else {}
 
 
 # Rohost's own MCP tools, pre-approved by exact name. Copilot's
@@ -113,7 +115,22 @@ def mcp_allow_tools() -> list[str]:
 def connect(preset: str) -> bool:
     if preset not in PRESETS:
         return False
+    if CONFIG.exists():
+        # Never wipe a config we cannot parse (comments etc. are
+        # legal in Copilot's file): refuse instead of overwriting.
+        try:
+            existing = json.loads(
+                CONFIG.read_text(encoding="utf-8", errors="replace"))
+            if not isinstance(existing, dict):
+                raise ValueError("not an object")
+        except Exception:
+            log("connectors", "mcp-config.json exists but could not be "
+                              "parsed — not overwriting it. Add the "
+                              f'"{preset}" server manually.')
+            return False
     config = load_config()
+    if not isinstance(config.get("mcpServers"), dict):
+        config["mcpServers"] = {}
     config.setdefault("mcpServers", {})[preset] = PRESETS[preset]
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
     CONFIG.write_text(json.dumps(config, indent=2), encoding="utf-8")

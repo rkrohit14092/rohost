@@ -42,6 +42,9 @@ function log(msg) {
 // Never let the browser cache the page or API replies: after an
 // update, a cached page looks exactly like "the update did nothing".
 function noCache(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cache-Control',
     'no-store, no-cache, must-revalidate, max-age=0');
   res.setHeader('Pragma', 'no-cache');
@@ -52,7 +55,8 @@ async function serveStatic(req, res, pathname) {
   const rel = pathname === '/' ? 'index.html'
     : normalize(pathname).replace(/^[/\\]+/, '');
   const file = join(publicDir, rel);
-  if (!file.startsWith(publicDir)) {
+  if (file !== publicDir && !file.startsWith(publicDir + '/')
+      && !file.startsWith(publicDir + '\\')) {
     res.writeHead(403); res.end('forbidden'); return;
   }
   try {
@@ -109,6 +113,7 @@ function proxy(req, res) {
       res.end();
     }
   });
+  res.on('close', () => { if (!res.writableEnded) upstream.destroy(); });
   req.pipe(upstream);
 }
 

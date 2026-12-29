@@ -111,11 +111,19 @@ _ACTION_WORDS = (
 )
 
 
+_MEMORY_WORDS = ("my name", "where do i", "what do i", "who am i",
+                 "my goal", "my schedule", "today", "yesterday",
+                 "tomorrow", "weather", "price", "latest", "news",
+                 "current", "remember", "did i", "have i")
+
+
 def is_simple_chat(request: str) -> bool:
     """Short, non-action chat: answer it on the fast path — minimal
     prompt, no memory/goals/role dump, no custom agent, no MCP."""
     text = (request or "").strip().lower()
-    if len(text) > 120 or any(w in text for w in _ACTION_WORDS):
+    words = set(re.findall(r"[a-z']+", text))
+    if (len(text) > 120 or words & set(_ACTION_WORDS)
+            or any(w in text for w in _MEMORY_WORDS)):
         return False
     # A mentioned folder path is work, never small talk: it needs
     # tools + --add-dir approval ("do gradle upgrade in D:\\test").
@@ -411,6 +419,13 @@ def _stage_kwargs(stage: int) -> dict:
     return {}
 
 
+def _looks_like_error(text: str) -> bool:
+    t = (text or "").strip().lower()
+    return bool(re.match(
+        r"(error|fatal|exception|traceback|auth error|unauthorized|"
+        r"permission denied|invalid |failed to )", t))
+
+
 def run(request: str, memories: list[dict], goals: list[dict],
         dry_run: bool = False, timeout: int = 1800,
         session_id: str | None = None,
@@ -463,8 +478,10 @@ def run(request: str, memories: list[dict], goals: list[dict],
         # never hand the raw flag error back as the reply.
         flag_fail = proc.returncode != 0 and (
             _flag_error(out) or _flag_error(err))
-        if (out and not flag_fail) or proc.returncode == 0:
-            return proc.returncode, out or err
+        if proc.returncode == 0:
+            return 0, out or err
+        if out and not flag_fail and not _looks_like_error(out):
+            return proc.returncode, out
         if stage < 2 and _retryable(err or out):
             log("copilot", "run rejected on launch flags "
                            f"({(err or out)[:160]}); retrying "
@@ -473,7 +490,12 @@ def run(request: str, memories: list[dict], goals: list[dict],
         if flag_fail:
             log("copilot", f"flag error after all retries: {err or out}")
             return proc.returncode, FLAG_ERROR_REPLY
-        return proc.returncode, out or err
+        log("copilot", f"run failed (exit {proc.returncode}): "
+                       f"{(err or out)[:300]}")
+        return proc.returncode, (
+            "Copilot could not finish that (it may need re-linking: "
+            "Settings -> Link Copilot). The exact error is in the "
+            "terminal log.")
 
 
 def _pipe_reader(stream, kind: str, events: "queue.Queue") -> None:
@@ -1000,6 +1022,9 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
     code = proc.returncode or 0
     if parser.result_code is not None:
         code = parser.result_code
+    if out and code != 0 and _looks_like_error(out):
+        parser.flag_error_text = parser.flag_error_text or out
+        out = ""
     if not out and (stream_error is not None or code != 0
                     or parser.flag_error_text):
         # Nothing usable arrived (reader crash, an older CLI

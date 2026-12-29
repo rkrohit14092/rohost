@@ -45,9 +45,13 @@ def _save(folders: list[str]) -> None:
 
 
 def _norm(path: str) -> str:
-    p = (path or "").strip().strip("\"'`").replace("/", "\\") \
-        if re.match(r"^[A-Za-z]:", path or "") else (path or "").strip()
-    return p.rstrip("\\/").lower() if p not in ("\\", "/") else p
+    raw = (path or "").strip().strip("\"'`")
+    if raw.startswith("~/"):
+        raw = os.path.expanduser(raw)
+    if re.match(r"^[A-Za-z]:", raw) or raw.startswith("\\\\"):
+        p = raw.replace("/", "\\")
+        return p.rstrip("\\").lower() if len(p) > 3 else p.lower()
+    return raw.rstrip("/") if raw != "/" else raw
 
 
 def approve_folder(path: str) -> list[str]:
@@ -98,6 +102,11 @@ def detect_paths(text: str) -> list[str]:
     already covered by a parent path collapse to one entry.
     """
     found: list[str] = []
+    # Quoted paths may contain spaces: "D:\\My Projects\\app"
+    for q in re.findall(r'["\']([A-Za-z]:\\[^"\']+|/[^"\']+)["\']',
+                        text or ""):
+        if q not in found:
+            found.append(q.rstrip("\\/"))
     for match in _PATH_RE.finditer(text or ""):
         raw = match.group(0).rstrip(".,;:!?)]}\"'`")
         if not raw:

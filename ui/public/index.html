@@ -204,6 +204,15 @@ if(sb==='expanded')document.documentElement.dataset.sidebar='expanded'}catch(e){
     </div>
   </div></div></section>
 </main>
+<div id="working-overlay" aria-live="polite" aria-hidden="true">
+  <div class="working-card">
+    <div class="working-mascot" id="working-mascot"></div>
+    <div class="working-label" id="working-label">Rohost is working…</div>
+    <div class="working-elapsed" id="working-elapsed">0s</div>
+    <div class="working-dots"><span></span><span></span><span></span></div>
+  </div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <aside id="browser-panel" aria-label="Live browser">
   <div class="bp-inner">

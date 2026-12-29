@@ -32,11 +32,38 @@ const MASCOT = '<svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none"'
   + '</g></svg>';
 $('brand-mark').innerHTML = MASCOT;
 $('welcome-avatar').innerHTML = MASCOT;
+$('working-mascot').innerHTML = MASCOT;
+let toastTimer = null;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 4200);
+}
+let workingSince = null, workingTimer = null;
+function setWorkingLabel(label) {
+  if (label) $('working-label').textContent = label;
+}
 
 let workingCount = 0;
 function setWorking(on) {
   workingCount = Math.max(0, workingCount + (on ? 1 : -1));
-  document.body.classList.toggle('working', workingCount > 0);
+  const active = workingCount > 0;
+  document.body.classList.toggle('working', active);
+  $('working-overlay').setAttribute('aria-hidden', String(!active));
+  if (active && !workingSince) {
+    workingSince = Date.now();
+    setWorkingLabel('Rohost is working…');
+    workingTimer = setInterval(() => {
+      $('working-elapsed').textContent =
+        Math.round((Date.now() - workingSince) / 1000) + 's';
+    }, 500);
+  } else if (!active) {
+    workingSince = null;
+    clearInterval(workingTimer);
+    $('working-elapsed').textContent = '0s';
+  }
 }
 
 /* ---------- navigation ---------- */
@@ -80,6 +107,10 @@ function showView(view) {
     : (VIEWS.find((v) => v[0] === view) || [])[1] || 'Rohost';
   if (view === 'settings') { copilotStatus(); loadSettings(); }
   if (view !== 'chat') refreshState();
+  if (view === 'notifications') {
+    post('/api/notifications/read').then(() => refreshState(true))
+      .catch(() => {});
+  }
   if (view === 'library') refreshFiles();
 }
 window.showView = showView;
@@ -130,9 +161,13 @@ function items(el, list, render, emptyText) {
     : '<div class="empty">' + esc(emptyText) + '</div>';
 }
 let lastApprovals = [];
-async function refreshState() {
+async function refreshState(force) {
   let s;
   try { s = await api('/api/state'); } catch (e) { return; }
+  if (!s || typeof s !== 'object') return;
+  const sig = JSON.stringify(s);
+  if (!force && sig === window._stateSig) return;
+  window._stateSig = sig;
   items($('list-goals'), s.goals, (g) =>
     '<div class="item"><div class="t">' + esc(g.title) + '</div>'
     + (g.detail ? '<div class="d">' + esc(g.detail) + '</div>' : '')
@@ -142,15 +177,15 @@ async function refreshState() {
     + esc(j.schedule) + ' · next ' + esc(j.next_run) + '\n' + esc(j.prompt)
     + '</div></div>', 'Nothing scheduled. Ask Rohost to check something daily.');
   lastApprovals = s.approvals || [];
+  renderInlineApprovals(lastApprovals, s.signin_requests || []);
   badge('approvals', lastApprovals.length + (s.signin_requests || []).length);
   renderSigninCard((s.signin_requests || [])[0] || null, s.vault);
   items($('list-approvals'), lastApprovals, (a) =>
     '<div class="item"><div class="t">'
     + esc((a.payload && a.payload.action) || a.action) + '</div><div class="d">'
-    + esc((a.payload && a.payload.description)
-        || JSON.stringify(Object.fromEntries(Object.entries(
-          a.payload || {}).filter(([k]) => !k.startsWith('_'))),
-          null, 1)) + '</div>'
+    + esc((a.payload && (a.payload.description || a.payload.url
+        || a.payload.path || a.payload.selector))
+        || 'Rohost needs your permission for this action.') + '</div>'
     + '<div class="row"><button class="btn primary" data-approve="' + a.id
     + '">Approve</button><button class="btn danger" data-deny="' + a.id
     + '">Deny</button></div></div>',
@@ -201,10 +236,20 @@ function renderSigninCard(req, vaultInfo) {
   $('signin-password').value = '';
   overlay.style.display = 'flex';
   setBrowserPanel(true);
+  notifyPermission('Rohost needs sign-in',
+    'Enter credentials for ' + req.site + ' in the secure card.');
   $('signin-username').focus();
 }
 async function submitSignin() {
-  if (signinCardId === null) return;
+  if (signinCardId === null || window._signinBusy) return;
+  if (!$('signin-username').value.trim() || !$('signin-password').value) {
+    const err = $('signin-error');
+    err.textContent = 'Enter both username and password.';
+    err.style.display = '';
+    return;
+  }
+  window._signinBusy = true;
+  $('signin-submit').disabled = true;
   const username = $('signin-username').value.trim();
   const passwordEl = $('signin-password');
   const password = passwordEl.value;
@@ -226,7 +271,9 @@ async function submitSignin() {
     err.textContent = 'Could not reach Rohost: ' + e.message;
     err.style.display = '';
   }
-  refreshState();
+  window._signinBusy = false;
+  $('signin-submit').disabled = false;
+  refreshState(true);
 }
 $('signin-submit').onclick = submitSignin;
 $('signin-password').addEventListener('keydown', (e) => {
@@ -242,19 +289,109 @@ $('signin-cancel').onclick = async () => {
   refreshState();
 };
 
+/* Inline approval cards IN THE CHAT + notification + title flash.
+   A badge alone is too easy to miss while Rohost waits. */
+const _inlineCards = new Map();
+let _titleFlash = null;
+const _origTitle = document.title;
+function notifyPermission(title, body) {
+  toast(title + ' — ' + body);
+  try {
+    if ('Notification' in window) {
+      if (Notification.permission === 'granted') {
+        new Notification(title, {body});
+      } else if (Notification.permission === 'default') {
+        Notification.requestPermission().then((p) => {
+          if (p === 'granted') new Notification(title, {body});
+        }).catch(() => {});
+      }
+    }
+  } catch (e) {}
+  try {  // soft beep, optional
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; g.gain.value = 0.04;
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime + 0.18);
+  } catch (e) {}
+  if (!_titleFlash) {
+    let flip = false;
+    _titleFlash = setInterval(() => {
+      document.title = flip ? _origTitle
+        : '(!) Rohost needs your permission';
+      flip = !flip;
+    }, 1000);
+  }
+}
+function stopTitleFlash() {
+  if (_titleFlash) { clearInterval(_titleFlash); _titleFlash = null; }
+  document.title = _origTitle;
+}
+function approvalSummary(a) {
+  const p = a.payload || {};
+  return p.description || p.url || p.path || p.selector
+    || 'Rohost needs your permission for this action.';
+}
+function renderInlineApprovals(approvals, signins) {
+  const seen = new Set();
+  for (const a of approvals) {
+    seen.add(a.id);
+    if (_inlineCards.has(a.id)) continue;
+    $('welcome').style.display = 'none';
+    const row = document.createElement('div');
+    row.className = 'msg-row agent';
+    const card = document.createElement('div');
+    card.className = 'approval-card';
+    card.setAttribute('role', 'alertdialog');
+    card.setAttribute('aria-label', 'Permission needed');
+    const title = document.createElement('div');
+    title.innerHTML = '<b>Rohost needs your permission</b>';
+    const desc = document.createElement('div');
+    desc.textContent = approvalSummary(a);
+    const btns = document.createElement('div');
+    btns.className = 'row';
+    const yes = document.createElement('button');
+    yes.type = 'button'; yes.className = 'btn primary';
+    yes.textContent = 'Approve';
+    const no = document.createElement('button');
+    no.type = 'button'; no.className = 'btn danger';
+    no.textContent = 'Deny';
+    yes.onclick = () => { yes.disabled = no.disabled = true;
+      decideApproval(a.id, true); };
+    no.onclick = () => { yes.disabled = no.disabled = true;
+      decideApproval(a.id, false); };
+    btns.append(yes, no);
+    card.append(title, desc, btns);
+    row.appendChild(card);
+    $('thread').appendChild(row);
+    _inlineCards.set(a.id, row);
+    scrollChat();
+    notifyPermission('Rohost needs your permission', approvalSummary(a));
+  }
+  for (const [id, row] of [..._inlineCards]) {
+    if (!seen.has(id)) { row.remove(); _inlineCards.delete(id); }
+  }
+  if (!approvals.length && !signins.length) stopTitleFlash();
+}
 async function decideApproval(id, approve) {
+  document.querySelectorAll('[data-approve],[data-deny]')
+    .forEach((b) => { b.disabled = true; });
   try {
     const r = await post('/api/approve', {id, approve});
-    addMsg('agent', r.reply || (approve ? 'Approved.' : 'Denied.'));
-  } catch (e) { addMsg('agent', 'Could not record that: ' + e.message); }
-  refreshState();
+    toast(r.reply || (approve ? 'Approved.' : 'Denied.'));
+    if (currentView === 'chat') addMsg('agent', r.reply || (approve ? 'Approved.' : 'Denied.'));
+  } catch (e) { toast('Could not record that: ' + e.message); }
+  refreshState(true);
 }
 async function refreshFiles() {
   try {
     const d = await api('/api/files');
     items($('list-library'), d.files, (f) =>
       '<div class="item"><div class="t">' + esc(f.name) + '</div>'
-      + '<div class="d">' + esc(f.path) + ' · ' + f.size + ' bytes</div></div>',
+      + '<div class="d">' + esc(f.path) + ' · '
+      + esc(f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB'
+        : f.size > 1024 ? Math.round(f.size / 1024) + ' KB'
+        : f.size + ' bytes') + '</div></div>',
       'No files yet. Use the + button in chat to add one.');
   } catch (e) { /* backend down; version line already says so */ }
 }
@@ -291,6 +428,7 @@ async function loadChats(restore) {
   }
 }
 async function openChat(id) {
+  if (sending) { toast('Wait for the current reply before switching chats.'); return; }
   try {
     const chat = (await api('/api/chats/' + id)).chat;
     currentChatId = chat.id;
@@ -310,6 +448,7 @@ async function deleteChat(id) {
   loadChats(false);
 }
 function newChat() {
+  if (sending) { toast('Wait for the current reply before starting a new chat.'); return; }
   currentChatId = null;
   currentChatTitle = 'Rohost';
   clearThread();
@@ -417,7 +556,22 @@ function renderRich(el, text) {
       pre.appendChild(b);
       el.appendChild(pre);
     } else if (part) {
-      appendInline(el, part);
+      for (const line of part.split('\n')) {
+        const h = line.match(/^#{1,6}\s+(.*)/);
+        const li = line.match(/^\s*[-*]\s+(.*)/);
+        if (h) {
+          const elH = document.createElement('h4');
+          appendInline(elH, h[1]); el.appendChild(elH);
+        } else if (li) {
+          const ul = document.createElement('ul');
+          const item = document.createElement('li');
+          appendInline(item, li[1]); ul.appendChild(item);
+          el.appendChild(ul);
+        } else if (line.trim()) {
+          appendInline(el, line);
+          el.appendChild(document.createElement('br'));
+        }
+      }
     }
   });
 }
@@ -497,7 +651,13 @@ function chipLabel(activity) {
 let sending = false;
 async function submitText(text) {
   text = (text || '').trim();
-  if (!text || sending) return;
+  if (!text) return;
+  if (sending) {
+    toast('Rohost is still working on the previous message — '
+      + 'your text is kept in the box.');
+    if (!$('q').value) { $('q').value = text; syncComposer(); }
+    return;
+  }
   sending = true;
   showView('chat');
   addMsg('me', text);
@@ -538,6 +698,7 @@ async function submitText(text) {
     chipsRow.appendChild(el);
     while (chipsRow.children.length > 6) chipsRow.firstChild.remove();
     chips.push({label, el, done: false});
+    setWorkingLabel(label + '…');
     scrollChat();
   }
   function finishChip(chip) {
@@ -550,12 +711,22 @@ async function submitText(text) {
   let reply = '';
   let sawChunk = false;
   try {
-    const resp = await fetch('/api/ask/stream', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text, conversation_id: currentChatId}),
-    });
-    if (!resp.ok || !resp.body) throw new Error('HTTP ' + resp.status);
+    const ctrl = new AbortController();
+    const abortTimer = setTimeout(() => ctrl.abort(), 15 * 60 * 1000);
+    let resp;
+    try {
+      resp = await fetch('/api/ask/stream', {
+        method: 'POST', signal: ctrl.signal,
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text, conversation_id: currentChatId}),
+      });
+    } finally { /* cleared after stream below via window timer */ }
+    window._rohostAbortTimer = abortTimer;
+    if (!resp.ok || !resp.body) {
+      let detail = 'HTTP ' + resp.status;
+      try { detail = (await resp.json()).error || detail; } catch (e) {}
+      throw new Error(detail);
+    }
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
@@ -572,13 +743,19 @@ async function submitText(text) {
         try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; }
         if (ev.type === 'start' && ev.conversation_id) {
           currentChatId = ev.conversation_id;
+        } else if (ev.type === 'error') {
+          reply = ev.text || ev.error || 'Something went wrong.';
+          bubble.style.display = '';
+          renderRich(bubble, reply);
         } else if (ev.type === 'activity') {
-          lines.textContent += ev.text + '\n';
+          if (!/^\s*(\{|model\.|assistant\.|session\.)/.test(ev.text || '')) {
+            lines.textContent += (ev.text || '') + '\n';
+          }
           lines.scrollTop = lines.scrollHeight;
           addChip(ev.text);
         } else if (ev.type === 'chunk') {
           if (!sawChunk) { sawChunk = true; bubble.style.display = ''; }
-          reply += ev.text;
+          reply += ev.text || '';
           renderRich(bubble, splitOptions(reply).text);
           scrollChat();
         } else if (ev.type === 'done') {
@@ -598,12 +775,14 @@ async function submitText(text) {
     }
   }
   clearInterval(timer);
+  clearTimeout(window._rohostAbortTimer);
   chips.forEach((c) => { if (!c.done) finishChip(c); });
   const secs = Math.max(1, Math.round((Date.now() - started) / 1000));
   tlabel.textContent = 'Thought for ' + secs + 's';
   thinking.querySelector('.spin')?.remove();
   thinking.open = false;
   if (!lines.textContent.trim()) thinking.remove();
+  if (!reply.trim()) reply = 'Rohost returned an empty reply — please try again.';
   const {text: clean, options} = splitOptions(reply);
   bubble.style.display = '';
   renderRich(bubble, clean);
@@ -629,7 +808,7 @@ function syncComposer() {
 }
 q.addEventListener('input', syncComposer);
 q.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     $('composer').requestSubmit();
   }
@@ -637,6 +816,7 @@ q.addEventListener('keydown', (e) => {
 $('composer').onsubmit = (e) => {
   e.preventDefault();
   const text = q.value;
+  if (sending) { toast('Still working — message kept, send again when done.'); return; }
   q.value = ''; syncComposer();
   submitText(text);
 };
@@ -687,7 +867,9 @@ $('mic').onclick = () => {
     q.value = e.results[0][0].transcript;
     syncComposer(); q.focus();
   };
-  rec.start();
+  rec.onerror = () => toast('Voice input failed or was denied.');
+  try { rec.start(); toast('Listening… speak now.'); }
+  catch (e) { toast('Voice input could not start.'); }
 };
 
 /* ---------- Copilot link status ---------- */
@@ -775,7 +957,9 @@ $('theme').onclick = () => {
 
 async function loadSettings() {
   let s;
-  try { s = await api('/api/settings'); } catch (e) { return; }
+  try { s = await api('/api/settings'); } catch (e) {
+    toast('Settings could not load — is Rohost running?'); return; }
+  if (!s || typeof s !== 'object') return;
   $('home-current').textContent = s.home || '';
   if (s.version) $('about-version').textContent = s.version.stamp;
   const modelSel = $('model-select'), custom = $('model-custom');
@@ -811,6 +995,7 @@ async function loadSettings() {
     + 'time a site asks it to sign in.');
   document.querySelectorAll('[data-signin-del]').forEach((b) => {
     b.onclick = async () => {
+      if (!confirm('Delete this saved sign-in?')) return;
       try { await post('/api/signins/delete',
         {site: b.dataset.signinDel}); } catch (e) { /* reload shows truth */ }
       loadSettings();
@@ -824,6 +1009,7 @@ async function loadSettings() {
     + 'chat and Rohost will ask before accessing it.');
   document.querySelectorAll('[data-folder-revoke]').forEach((b) => {
     b.onclick = async () => {
+      if (!confirm('Revoke access to this folder?')) return;
       try { await post('/api/folders/revoke',
         {path: b.dataset.folderRevoke}); } catch (e) { /* reload */ }
       loadSettings();
@@ -844,19 +1030,26 @@ $('model-select').onchange = () => {
 $('save-speed').onclick = async () => {
   const model = $('model-select').value === 'custom'
     ? $('model-custom').value.trim() : $('model-select').value;
+  if (!model) { $('speed-note').textContent = 'Enter a model name first.'; return; }
+  $('save-speed').disabled = true;
   try {
-    await post('/api/settings/model',
+    const r = await post('/api/settings/model',
       {model, effort: $('effort-select').value});
-    $('speed-note').textContent = 'Saved.';
+    $('speed-note').textContent = r.error || 'Saved.';
   } catch (e) { $('speed-note').textContent = e.message; }
+  $('save-speed').disabled = false;
 };
 $('save-home').onclick = async () => {
+  if (!$('home-input').value.trim()) {
+    $('home-note').textContent = 'Enter a folder path first.'; return; }
+  $('save-home').disabled = true;
   try {
     const r = await post('/api/settings/home',
       {path: $('home-input').value.trim()});
     $('home-note').textContent = r.error || r.note || 'Saved.';
     if (!r.error) $('home-current').textContent = r.home;
   } catch (e) { $('home-note').textContent = e.message; }
+  $('save-home').disabled = false;
 };
 
 /* ---------- live browser panel ---------- */
@@ -871,6 +1064,7 @@ function setBrowserPanel(open) {
 }
 $('browser-toggle').onclick = () => {
   browserClosedFor = browserOpen ? lastBrowserActionCount : null;
+  if (!browserOpen) browserClosedFor = null;
   setBrowserPanel(!browserOpen);
 };
 $('browser-close').onclick = () => {
@@ -880,6 +1074,7 @@ $('browser-close').onclick = () => {
 async function refreshBrowser() {
   let s;
   try { s = await api('/api/browser/state'); } catch (e) { return; }
+  if (!s || typeof s !== 'object') return;
   const actions = s.actions || [];
   $('browser-dot').className = 'dot ' + (s.active ? 'ok' : 'off');
   $('bp-dot').className = 'dot ' + (s.active ? 'ok' : 'off');
@@ -902,14 +1097,20 @@ async function refreshBrowser() {
     'No browser actions yet.');
   // auto-open when Rohost starts browsing (unless user just closed it)
   if (actions.length > lastBrowserActionCount) {
-    if (!browserOpen && browserClosedFor !== actions.length) {
+    if (!browserOpen && browserClosedFor === null) {
       setBrowserPanel(true);
     }
     lastBrowserActionCount = actions.length;
   }
-  if (browserOpen && (s.active || s.screenshot_mtime)) {
+  if (!s.active && browserClosedFor !== null
+      && actions.length === lastBrowserActionCount) {
+    browserClosedFor = null;  // browsing stopped; next run may auto-open
+  }
+  if (browserOpen && (s.active || s.screenshot_mtime)
+      && s.screenshot_mtime !== window._bpMtime) {
+    window._bpMtime = s.screenshot_mtime;
     const img = $('bp-img');
-    img.src = '/api/browser/screenshot?t=' + Date.now();
+    img.src = '/api/browser/screenshot?t=' + (s.screenshot_mtime || Date.now());
     img.onload = () => { img.style.display = '';
       $('bp-placeholder').style.display = 'none'; };
     img.onerror = () => { img.style.display = 'none';
