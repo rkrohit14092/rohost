@@ -529,6 +529,39 @@ a:focus-visible,select:focus-visible{
   .welcome h3{font-size:27px}
   #copilot-pill-header-text{display:none}
 }
+/* wrapping guard: long messages never leave the screen; long
+   unbroken tokens (URLs, paths, hashes) break inside the bubble */
+html,body{overflow-x:hidden;max-width:100%}
+main,.view,#chat,.thread,.panel,.panel-inner{min-width:0;max-width:100%}
+#chat,.panel{overflow-x:hidden}
+.thread>*{min-width:0}
+.row{min-width:0;max-width:100%}
+.msg-col,.stream-wrap{min-width:0;max-width:min(82%,100%)}
+.msg,.msg-body{max-width:100%;min-width:0;overflow-wrap:anywhere;
+  word-break:break-word}
+.msg *{min-width:0;max-width:100%}
+.msg a,.msg strong,.msg li{overflow-wrap:anywhere;word-break:break-word}
+pre,.code-wrap{max-width:100%;min-width:0}
+pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+  word-break:break-all}
+.table-wrap{display:block;max-width:100%;overflow-x:auto;margin:10px 0;
+  border:1px solid var(--border);border-radius:14px}
+.table-wrap table{border-collapse:collapse;font-size:13.5px}
+.table-wrap th,.table-wrap td{padding:8px 12px;text-align:left;
+  border-bottom:1px solid var(--border);vertical-align:top;
+  overflow-wrap:anywhere;word-break:break-word;min-width:90px}
+.table-wrap tr:last-child td{border-bottom:0}
+.thinking,.thinking-lines,.activity-chips,.activity-chip,.approval,
+.option-row,.option-btn,.msg-actions{min-width:0;max-width:100%;
+  overflow-wrap:anywhere;word-break:break-word}
+.activity-chip,.option-btn{white-space:normal;text-align:left}
+.card,.card .d,.path,.bp-entry,.bp-entry .detail{min-width:0;
+  max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+.path{word-break:break-all}
+.field>*{min-width:0}
+.composer,.composer textarea{min-width:0}
+img,svg,video{max-width:100%}
+@media(max-width:760px){.msg-col,.stream-wrap{max-width:min(88%,100%)}}
 </style></head><body>
 <div id="thinking-avatar" data-tip="Rohost" role="status" aria-label="Rohost"><svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="m-bob"><path d="M9 29 L32 11 L55 29"/><path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/><circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/><circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/><path d="M27.5 44 Q32 47.5 36.5 44"/><path class="m-arm" d="M47 41 Q54 38 55.5 30"/><path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14 l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/></g></svg></div>
 
@@ -1039,6 +1072,39 @@ function appendOptions(col,options){
   if(actions)col.insertBefore(rowEl,actions);
   else col.appendChild(rowEl);
 }
+/* plain text, except markdown tables which scroll inside their
+   own wrapper so a wide table never pushes the page sideways */
+function appendTextOrTables(el,part){
+  const lines=part.split('\\n');
+  let buf=[];
+  const flush=()=>{if(buf.length){
+    el.appendChild(document.createTextNode(buf.join('\\n')));buf=[]}};
+  const cells=s=>s.trim().replace(/^\\||\\|$/g,'').split('|')
+    .map(c=>c.trim());
+  for(let n=0;n<lines.length;n++){
+    if(lines[n].includes('|')&&n+1<lines.length&&
+       /^\\s*\\|?[\\s:|-]+\\|?\\s*$/.test(lines[n+1])&&
+       lines[n+1].includes('-')){
+      flush();
+      const wrap=document.createElement('div');
+      wrap.className='table-wrap';
+      const table=document.createElement('table');
+      const head=document.createElement('tr');
+      cells(lines[n]).forEach(c=>{
+        const th=document.createElement('th');th.textContent=c;
+        head.appendChild(th)});
+      table.appendChild(head);n+=2;
+      while(n<lines.length&&lines[n].includes('|')&&lines[n].trim()){
+        const tr=document.createElement('tr');
+        cells(lines[n]).forEach(c=>{
+          const td=document.createElement('td');td.textContent=c;
+          tr.appendChild(td)});
+        table.appendChild(tr);n++}
+      n--;wrap.appendChild(table);el.appendChild(wrap);
+    }else buf.push(lines[n]);
+  }
+  flush();
+}
 /* render ``` fenced blocks as code with their own copy button;
    everything else stays plain text (textContent only, no HTML) */
 function renderRich(el,raw){
@@ -1047,7 +1113,6 @@ function renderRich(el,raw){
   el.dataset.options=JSON.stringify(parsed.options);
   el.dataset.copyText=raw;
   const parts=String(raw).split(/```[^\\n`]*\\n?/);
-  if(parts.length<3){el.textContent=raw;return}
   el.textContent='';
   parts.forEach((part,i)=>{
     if(i%2===1){
@@ -1058,7 +1123,7 @@ function renderRich(el,raw){
       btn.classList.add('code-copy');
       wrap.appendChild(pre);wrap.appendChild(btn);el.appendChild(wrap);
     }else if(part){
-      el.appendChild(document.createTextNode(part));
+      appendTextOrTables(el,part);
     }
   });
 }

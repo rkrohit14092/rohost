@@ -545,7 +545,38 @@ function renderRich(el, text) {
       pre.appendChild(b);
       el.appendChild(pre);
     } else if (part) {
-      for (const line of part.split('\n')) {
+      const lines = part.split('\n');
+      for (let n = 0; n < lines.length; n++) {
+        const line = lines[n];
+        /* markdown table -> scrolls inside its own wrapper only */
+        if (line.includes('|') && n + 1 < lines.length &&
+            /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[n + 1]) &&
+            lines[n + 1].includes('-')) {
+          const cells = (s) => s.trim().replace(/^\||\|$/g, '')
+            .split('|').map((c) => c.trim());
+          const wrap = document.createElement('div');
+          wrap.className = 'table-wrap';
+          const table = document.createElement('table');
+          const head = document.createElement('tr');
+          cells(line).forEach((c) => {
+            const th = document.createElement('th');
+            appendInline(th, c); head.appendChild(th);
+          });
+          table.appendChild(head);
+          n += 2;
+          while (n < lines.length && lines[n].includes('|') &&
+                 lines[n].trim()) {
+            const tr = document.createElement('tr');
+            cells(lines[n]).forEach((c) => {
+              const td = document.createElement('td');
+              appendInline(td, c); tr.appendChild(td);
+            });
+            table.appendChild(tr); n++;
+          }
+          n--;
+          wrap.appendChild(table); el.appendChild(wrap);
+          continue;
+        }
         const h = line.match(/^#{1,6}\s+(.*)/);
         const li = line.match(/^\s*[-*]\s+(.*)/);
         if (h) {

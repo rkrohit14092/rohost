@@ -141,6 +141,33 @@ class UiMarkersTest(unittest.TestCase):
         self.assertIn("activity-chip", app + css)
         self.assertIn("activity-chip", fallback)
 
+    def test_long_messages_wrap_never_off_screen(self):
+        app = (ROOT / "ui/public/app.js").read_text()
+        css = (ROOT / "ui/public/styles.css").read_text()
+        fallback = (ROOT / "src/rohost/webui.py").read_text()
+        # both UIs: page never scrolls sideways, bubbles break long
+        # unbroken tokens, flex children can shrink, code wraps
+        # inside the bubble, tables scroll in their own wrapper
+        for ui_css in (css, fallback):
+            self.assertIn("html,body{overflow-x:hidden", ui_css)
+            self.assertIn("overflow-wrap:anywhere", ui_css)
+            self.assertIn("min-width:0", ui_css)
+            self.assertIn(".table-wrap{display:block;max-width:100%;"
+                          "overflow-x:auto", ui_css)
+            self.assertIn("white-space:pre-wrap;overflow-wrap:anywhere",
+                          ui_css)
+        self.assertIn(".msg-row{min-width:0;max-width:min(80%,100%)}",
+                      css)
+        self.assertIn(".bubble{max-width:100%;min-width:0;"
+                      "overflow-wrap:anywhere", css)
+        self.assertIn(".msg-col,.stream-wrap{min-width:0;"
+                      "max-width:min(82%,100%)}", fallback)
+        self.assertIn(".msg,.msg-body{max-width:100%;min-width:0;"
+                      "overflow-wrap:anywhere", fallback)
+        # markdown tables render into the wrapper in both UIs
+        self.assertIn("table-wrap", app)
+        self.assertIn("appendTextOrTables", fallback)
+
 
 class CliTest(unittest.TestCase):
     def test_help_and_bad_inputs(self):

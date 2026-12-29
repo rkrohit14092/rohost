@@ -380,3 +380,42 @@ button:disabled{opacity:.45;cursor:not-allowed!important}
   background:rgba(0,0,0,.07)}
 .bubble h4{margin:.5em 0 .3em;font-size:1.05em}
 .bubble ul{margin:.3em 0;padding-left:1.3em}
+
+/* ---------- wrapping guard: long messages never leave the screen ----------
+   Long unbroken tokens (URLs, paths, hashes, table rows) must break
+   inside the bubble; the page itself never scrolls sideways. */
+html,body{overflow-x:hidden;max-width:100%}
+#app,main,.view,#chat,.thread,.panel,.panel-inner{min-width:0;max-width:100%}
+#chat,.panel{overflow-x:hidden}
+.thread>*{min-width:0}
+.msg-row{min-width:0;max-width:min(80%,100%)}
+.bubble{max-width:100%;min-width:0;overflow-wrap:anywhere;
+  word-break:break-word}
+.bubble *{min-width:0;max-width:100%}
+.bubble a,.bubble .md-link,.bubble strong,.bubble li,.bubble h4{
+  overflow-wrap:anywhere;word-break:break-word}
+.bubble .inline-code{overflow-wrap:anywhere;word-break:break-all;
+  white-space:pre-wrap}
+.bubble pre{max-width:100%;overflow-x:auto;overflow-y:auto;
+  white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all}
+.table-wrap{display:block;max-width:100%;overflow-x:auto;margin:10px 0;
+  border:1px solid var(--border);border-radius:14px}
+.table-wrap table{border-collapse:collapse;font-size:14.5px}
+.table-wrap th,.table-wrap td{padding:8px 12px;text-align:left;
+  border-bottom:1px solid var(--border);vertical-align:top;
+  overflow-wrap:anywhere;word-break:break-word;min-width:90px}
+.table-wrap tr:last-child td{border-bottom:0}
+.thinking,.thinking .lines,.chips-row,.activity-chip,.approval-card,
+.options,.option-btn,.msg-actions{min-width:0;max-width:100%;
+  overflow-wrap:anywhere;word-break:break-word}
+.thinking summary{max-width:100%;flex-wrap:wrap}
+.activity-chip,.option-btn{white-space:normal;text-align:left}
+.card,.item,.item .d,.card .d,.path,.login-out,.bp-title,.bp-url,
+.signin-card,.signin-card .d,#toast{min-width:0;max-width:100%;
+  overflow-wrap:anywhere;word-break:break-word}
+.path,.bp-url{word-break:break-all}
+.row>*{min-width:0}
+select,input[type=text],.row input{max-width:100%}
+.composer,.composer textarea{min-width:0}
+img,svg,video{max-width:100%}
+@media (max-width:900px){.msg-row{max-width:min(92%,100%)}}
