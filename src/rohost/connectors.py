@@ -9,7 +9,10 @@ available to Rohost — we only need to allow-list their tools, which
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+
+from .log import log
 
 CONFIG = Path.home() / ".copilot" / "mcp-config.json"
 
@@ -56,16 +59,54 @@ def rohost_allow_tools() -> list[str]:
     return [f"rohost({tool})" for tool in ROHOST_TOOLS]
 
 
+# Copilot's --allow-tool rule format only accepts bare server names
+# made of word characters, dots and dashes. A configured server whose
+# name contains spaces or other punctuation (e.g. a corporate
+# "Black Duck Security Scanner" entry in mcp-config.json) makes the
+# whole flag invalid — Copilot exits with "Invalid --allow-tool
+# value. Error: Invalid rule format: ..." before answering anything.
+# Such servers are skipped in the allow/disable lists (their tools
+# just won't be pre-approved) instead of breaking every reply.
+_VALID_SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
+_warned_names: set[str] = set()
+
+
+def valid_server_name(name) -> bool:
+    return isinstance(name, str) and bool(_VALID_SERVER_NAME.match(name))
+
+
+def _warn_skipped(name: str) -> None:
+    if name in _warned_names:
+        return
+    _warned_names.add(name)
+    log("copilot", f'warning: MCP server "{name}" skipped in Copilot '
+                   "tool flags — its name is not a valid rule name "
+                   "(spaces/special characters). Rename it in "
+                   "~/.copilot/mcp-config.json to pre-approve its tools.")
+
+
+def valid_server_names() -> list[str]:
+    """Configured MCP server names safe to pass in Copilot flags."""
+    names = []
+    for name in servers():
+        if valid_server_name(name):
+            names.append(name)
+        else:
+            _warn_skipped(str(name))
+    return names
+
+
 def mcp_allow_tools() -> list[str]:
     """Allow entries for Rohost's tools + configured MCP servers.
 
     Configured servers are allowed by bare server name (all their
     tools), as before; Rohost itself is always included by exact
     tool name even if it is not in the user's mcp-config.json,
-    because build_command registers it per-session.
+    because build_command registers it per-session. Servers whose
+    names Copilot's rule format rejects are skipped with a warning.
     """
     allow = rohost_allow_tools()
-    allow += [name for name in servers() if name != "rohost"]
+    allow += [name for name in valid_server_names() if name != "rohost"]
     return allow
 
 

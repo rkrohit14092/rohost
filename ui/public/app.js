@@ -280,8 +280,51 @@ function makeCopyBtn(getText) {
   b.onclick = () => copyText(getText(), b);
   return b;
 }
+/* Inline markdown in bubbles: [text](url) and bare URLs become
+   clickable links, **bold** and `code` render styled. Built with
+   DOM nodes/textContent only — no HTML injection from reply text. */
+function appendInline(el, text) {
+  const re = /\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|\*\*([^*]+)\*\*|`([^`\n]+)`|(https?:\/\/[^\s<]+)/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) {
+      el.appendChild(document.createTextNode(text.slice(last, m.index)));
+    }
+    if (m[1] !== undefined) {           // [text](url)
+      const a = document.createElement('a');
+      a.className = 'md-link'; a.href = m[2];
+      a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.textContent = m[1];
+      el.appendChild(a);
+    } else if (m[3] !== undefined) {    // **bold**
+      const strong = document.createElement('strong');
+      strong.textContent = m[3];
+      el.appendChild(strong);
+    } else if (m[4] !== undefined) {    // `code`
+      const code = document.createElement('code');
+      code.className = 'inline-code';
+      code.textContent = m[4];
+      el.appendChild(code);
+    } else {                            // bare URL
+      let url = m[5];
+      const trail = url.match(/[).,;:!?]+$/);
+      if (trail) url = url.slice(0, -trail[0].length);
+      const a = document.createElement('a');
+      a.className = 'md-link'; a.href = url;
+      a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.textContent = url;
+      el.appendChild(a);
+      if (trail) el.appendChild(document.createTextNode(trail[0]));
+    }
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) {
+    el.appendChild(document.createTextNode(text.slice(last)));
+  }
+}
 /* Render reply text: fenced code blocks get their own Copy code
-   button; everything else is plain text (no HTML injection). */
+   button; other text gets inline markdown (links/bold/code). */
 function renderRich(el, text) {
   el.textContent = '';
   const parts = String(text).split(/```[^\n`]*\n?/);
@@ -297,7 +340,7 @@ function renderRich(el, text) {
       pre.appendChild(b);
       el.appendChild(pre);
     } else if (part) {
-      el.appendChild(document.createTextNode(part));
+      appendInline(el, part);
     }
   });
 }

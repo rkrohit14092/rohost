@@ -136,8 +136,12 @@ class NodeUiFilesTest(unittest.TestCase):
                        "makeCopyBtn", "Copy code", "mascot", "m-bob",
                        "/api/copilot", "/api/settings/model",
                        "/api/browser/takeover", "/api/approve",
-                       "/api/version", "loadChats"):
+                       "/api/version", "loadChats",
+                       # inline markdown: links/bold/code in bubbles
+                       "appendInline", "md-link", "inline-code",
+                       "noopener noreferrer"):
             self.assertIn(marker, js)
+        self.assertIn(".bubble .md-link", css)
         # reference look: near-black canvas, taupe user bubble, pill composer
         for marker in ("--bg:#171717", "--me:#93876f", "--agent:#262626",
                        "border-radius:999px", "width:68px"):

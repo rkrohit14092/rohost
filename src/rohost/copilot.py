@@ -200,7 +200,8 @@ def build_command(prompt: str, agent: str = "rohost",
                   session_id: str | None = None,
                   simple: bool = False,
                   stream: bool = False,
-                  register_mcp: bool = True) -> list[str]:
+                  register_mcp: bool = True,
+                  minimal: bool = False) -> list[str]:
     # Non-streaming keeps -s (silent: reply only, clean to capture).
     # Streaming must NOT use -s: it suppresses every tool/activity line,
     # leaving the UI blind until the end. Instead ask for the JSONL
@@ -216,6 +217,10 @@ def build_command(prompt: str, agent: str = "rohost",
     output = (["--output-format", "json", "--stream", "on"] if stream
               else ["-s"])
     cmd = ["copilot", "-p", prompt] + output + ["--no-ask-user"]
+    if minimal:
+        # Last-resort retry shape: no session/agent/MCP/tool/model
+        # flags at all, so nothing Rohost adds can be rejected.
+        return cmd
     if session_id:
         cmd.append(f"--session-id={session_id}")
     if os.environ.get("ROHOST_FLEET"):
@@ -223,9 +228,9 @@ def build_command(prompt: str, agent: str = "rohost",
     if simple:
         cmd += ["--no-custom-instructions", "--disable-builtin-mcps"]
         try:
-            from .connectors import servers
+            from .connectors import valid_server_names
             cmd += [f"--disable-mcp-server={name}"
-                    for name in {*servers(), "rohost"}]
+                    for name in {*valid_server_names(), "rohost"}]
         except Exception:  # noqa: BLE001 — never block a reply on this
             pass
     else:
@@ -300,6 +305,8 @@ INSTALL_HINT = (
 
 _RETRYABLE = ("session", "resume", "--session-id", "--model", "--effort",
               "--additional-mcp-config", "additional-mcp-config",
+              "--allow-tool", "--deny-tool", "--disable-mcp-server",
+              "invalid rule", "rule format", "invalid --",
               "unknown option", "unknown argument", "invalid argument",
               "unrecognized", "no such model", "not a valid")
 
@@ -307,6 +314,43 @@ _RETRYABLE = ("session", "resume", "--session-id", "--model", "--effort",
 def _retryable(text: str) -> bool:
     low = (text or "").lower()
     return any(marker in low for marker in _RETRYABLE)
+
+
+# A launch-flag rejection (bad --allow-tool rule, unknown option on an
+# older CLI, ...) printed instead of an answer. These must trigger a
+# retry with fewer flags, never be shown to the user as the reply.
+_FLAG_ERROR = re.compile(
+    r"invalid\s+--[\w-]+|invalid rule format|unknown (option|argument)"
+    r"|unrecognized (option|argument)|invalid argument", re.IGNORECASE)
+
+
+def _flag_error(text: str) -> bool:
+    return bool(_FLAG_ERROR.search(text or ""))
+
+
+FLAG_ERROR_REPLY = (
+    "Copilot rejected Rohost's launch options, so I couldn't get an "
+    "answer that time. Please try again — if it keeps happening, "
+    "check the terminal log for the exact flag error.")
+
+
+def _stage_kwargs(stage: int) -> dict:
+    """Retry stages after a flag/session rejection, fewest flags last.
+
+    Stage 1 drops the configured-MCP allow entries (the usual culprit:
+    a server name Copilot's rule format rejects) and the session/model
+    pins, but keeps Rohost's own tools and the agent. Stage 2 is
+    minimal flags only — nothing left for Copilot to reject.
+    """
+    if stage == 1:
+        from .connectors import rohost_allow_tools
+        return {"allow": DEFAULT_ALLOW + rohost_allow_tools(),
+                "simple": False, "session_id": None,
+                "model": "default", "effort": "default"}
+    if stage >= 2:
+        return {"minimal": True, "session_id": None,
+                "model": "default", "effort": "default"}
+    return {}
 
 
 def run(request: str, memories: list[dict], goals: list[dict],
@@ -322,13 +366,18 @@ def run(request: str, memories: list[dict], goals: list[dict],
     if not copilot_available():
         log("copilot", "run skipped — Copilot CLI not installed/linked")
         return 127, INSTALL_HINT
-    for attempt in (1, 2):
+    for stage in (0, 1, 2):
+        if stage:
+            kwargs = {"session_id": session_id, "simple": simple}
+            kwargs.update(_stage_kwargs(stage))
+            cmd = build_command(prompt, **kwargs)
         log("copilot", f"run started (prompt {len(prompt)} chars, "
                        f"{'simple' if simple else 'work'}, "
                        f"model {model_setting()}, "
                        f"effort {effort_setting()}, "
                        f"session {'resumed' if session_id else 'fresh'}, "
-                       f"timeout {timeout}s)")
+                       f"timeout {timeout}s"
+                       f"{f', retry stage {stage}' if stage else ''})")
         started = time.monotonic()
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True,
@@ -347,18 +396,22 @@ def run(request: str, memories: list[dict], goals: list[dict],
         err = repair_mojibake((proc.stderr or "").strip())
         log("copilot", f"run finished in {time.monotonic()-started:.2f}s "
                        f"total (exit {proc.returncode}, {len(out)} chars)")
-        if out or proc.returncode == 0:
+        # A flag rejection is not an answer, whichever stream it
+        # arrived on: retry with fewer flags (stage 1 drops the
+        # configured-MCP allow entries, stage 2 is minimal), and
+        # never hand the raw flag error back as the reply.
+        flag_fail = proc.returncode != 0 and (
+            _flag_error(out) or _flag_error(err))
+        if (out and not flag_fail) or proc.returncode == 0:
             return proc.returncode, out or err
-        if attempt == 1 and (session_id or True) and _retryable(err or out):
-            # Older CLI / stale session / unknown model: one retry with
-            # no session pin and default model/effort.
-            log("copilot", "run failed on session/model flags; "
-                           "retrying fresh with defaults")
-            session_id = None
-            cmd = build_command(prompt, simple=simple,
-                                model="default", effort="default",
-                                register_mcp=False)
+        if stage < 2 and _retryable(err or out):
+            log("copilot", "run rejected on launch flags "
+                           f"({(err or out)[:160]}); retrying "
+                           f"stage {stage + 1} with fewer flags")
             continue
+        if flag_fail:
+            log("copilot", f"flag error after all retries: {err or out}")
+            return proc.returncode, FLAG_ERROR_REPLY
         return proc.returncode, out or err
 
 
@@ -440,6 +493,7 @@ class _EventParser:
         self._reasoning_buf = ""
         self._reasoning_emitted = False
         self._plain_line = ""
+        self.flag_error_text = ""
         self._tool_names: dict[str, str] = {}
 
     # -- event constructors -------------------------------------------
@@ -473,17 +527,29 @@ class _EventParser:
 
     # -- plain-text stdout (fallback) ---------------------------------
     def plain(self, text: str) -> list[dict]:
-        events = self._append_answer(text)
+        # Line-buffered: a launch-flag rejection printed to stdout
+        # ("Invalid --allow-tool value...") must land in activity
+        # only, never type into the bubble as if it were the answer,
+        # so the caller can retry with fewer flags.
+        events = []
         self._plain_line += text
         while "\n" in self._plain_line:
             line, self._plain_line = self._plain_line.split("\n", 1)
             events += self._activity(line)
+            if _flag_error(line):
+                self.flag_error_text = line.strip()
+            else:
+                events += self._append_answer(line + "\n")
         return events
 
     def flush_plain(self) -> list[dict]:
         events = []
         if self._plain_line.strip():
             events += self._activity(self._plain_line)
+            if _flag_error(self._plain_line):
+                self.flag_error_text = self._plain_line.strip()
+            else:
+                events += self._append_answer(self._plain_line)
         self._plain_line = ""
         events += self._flush_reasoning()
         events += self._chunk_delta(final=True)
@@ -658,36 +724,47 @@ def run_stream(request: str, memories: list[dict], goals: list[dict],
                timeout: int = 1800, session_id: str | None = None):
     """Stream a reply, resuming the conversation's Copilot session.
 
-    If the pinned session (or model/effort flags) is rejected before
-    any answer text arrives — stale session, older CLI — retry once
-    fresh with defaults instead of failing the message.
+    If launch flags are rejected before any answer text arrives —
+    stale session, unknown model, or an --allow-tool rule Copilot
+    refuses (e.g. a configured MCP server name with spaces) — retry
+    with fewer flags instead of failing the message: first dropping
+    the configured-MCP allow entries (Rohost's own tools kept), then
+    minimal flags only. The raw flag error is never the reply.
     """
     yielded_chunk = False
-    try:
-        for event in _run_stream_once(request, memories, goals, timeout,
-                                      session_id=session_id):
-            if event["type"] == "chunk":
-                yielded_chunk = True
-            yield event
-    except subprocess.TimeoutExpired:
-        raise
-    except Exception as e:  # noqa: BLE001
-        if yielded_chunk or not _retryable(str(e)):
+    for stage in (0, 1, 2):
+        kwargs = {"session_id": session_id}
+        if stage:
+            stage_kwargs = _stage_kwargs(stage)
+            if "simple" in stage_kwargs:
+                kwargs["simple_override"] = stage_kwargs.pop("simple")
+            kwargs.update(stage_kwargs)
+        try:
+            for event in _run_stream_once(request, memories, goals,
+                                          timeout, **kwargs):
+                if event["type"] == "chunk":
+                    yielded_chunk = True
+                yield event
+            return
+        except subprocess.TimeoutExpired:
             raise
-        log("copilot", "stream failed on session/model flags; "
-                       "retrying fresh with defaults")
-        yield {"type": "activity",
-               "text": "Session unavailable — starting fresh…"}
-        yield from _run_stream_once(request, memories, goals, timeout,
-                                    session_id=None, model="default",
-                                    effort="default", register_mcp=False)
+        except Exception as e:  # noqa: BLE001
+            if yielded_chunk or stage == 2 or not _retryable(str(e)):
+                raise
+            log("copilot", f"stream rejected on launch flags ({e}); "
+                           f"retrying stage {stage + 1} with fewer flags")
+            yield {"type": "activity",
+                   "text": "Launch options rejected — retrying…"}
 
 
 def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
                      timeout: int = 1800, session_id: str | None = None,
                      model: str | None = None,
                      effort: str | None = None,
-                     register_mcp: bool = True):
+                     register_mcp: bool = True,
+                     allow: list[str] | None = None,
+                     minimal: bool = False,
+                     simple_override: bool | None = None):
     """Run Copilot, yielding everything it does as it happens.
 
     Streaming runs use Copilot's JSONL event stream (no -s silent
@@ -704,11 +781,13 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
     Cross-platform: stdout/stderr are drained by reader threads feeding
     a queue — never selectors, which cannot watch pipes on Windows.
     """
-    simple = is_simple_chat(request)
+    simple = is_simple_chat(request) if simple_override is None \
+        else simple_override
     prompt = build_prompt(request, memories, goals)
     cmd = build_command(prompt, stream=True, session_id=session_id,
                         simple=simple, model=model, effort=effort,
-                        register_mcp=register_mcp)
+                        register_mcp=register_mcp, allow=allow,
+                        minimal=minimal)
     if not copilot_available():
         log("copilot", "run skipped — Copilot CLI not installed/linked")
         yield {"type": "done", "code": 127, "text": INSTALL_HINT,
@@ -816,6 +895,8 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
                 if kind == "stdout":
                     yield from timed(feed_stdout(tail, final=True))
                 elif (err_line + tail).strip():
+                    if _flag_error(err_line + tail):
+                        parser.flag_error_text = (err_line + tail).strip()
                     yield from timed(parser._activity(err_line + tail))
                     err_line = ""
                 continue
@@ -829,6 +910,8 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
                 while "\n" in err_line:
                     line, err_line = err_line.split("\n", 1)
                     if line.strip():
+                        if _flag_error(line):
+                            parser.flag_error_text = line.strip()
                         yield from timed(parser._activity(line))
     finally:
         if proc.poll() is None:
@@ -850,11 +933,15 @@ def _run_stream_once(request: str, memories: list[dict], goals: list[dict],
     code = proc.returncode or 0
     if parser.result_code is not None:
         code = parser.result_code
-    if not out and (stream_error is not None or code != 0):
-        # Nothing usable arrived (reader crash, or e.g. an older CLI
-        # rejecting --output-format json): let the caller fall back
-        # to the plain silent run() instead of showing a raw error.
-        detail = " ".join(parser.activity_parts[-5:])
+    if not out and (stream_error is not None or code != 0
+                    or parser.flag_error_text):
+        # Nothing usable arrived (reader crash, an older CLI
+        # rejecting --output-format json, or a launch-flag rejection
+        # like "Invalid --allow-tool value"): raise so the caller
+        # retries with fewer flags / falls back to run() instead of
+        # showing the raw error as the reply.
+        detail = parser.flag_error_text or \
+            " ".join(parser.activity_parts[-5:])
         raise stream_error or RuntimeError(
             f"Copilot streaming run exited {code} with no answer: "
             f"{detail}")
