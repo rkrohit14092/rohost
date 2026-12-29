@@ -190,6 +190,14 @@ header .status{font-size:13px;color:var(--muted)}
 .empty{text-align:center;color:var(--muted);padding:48px 20px;
   border:1.5px dashed var(--border);border-radius:var(--radius);
   background:var(--surface)}
+.field{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.field input{flex:1;min-width:220px;padding:10px 14px;border-radius:11px;
+  border:1px solid var(--border);background:var(--bg);color:var(--text);
+  font:inherit;font-size:14px;outline:0}
+.field input:focus{border-color:var(--accent)}
+.path{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:13px;background:var(--surface2);padding:10px 12px;
+  border-radius:10px;word-break:break-all;margin-top:10px}
 
 @media(max-width:760px){
   aside{width:68px;flex-basis:68px;padding:16px 10px}
@@ -291,6 +299,20 @@ header .status{font-size:13px;color:var(--muted)}
         <button class="btn deny" id="copilot-refresh" style="color:var(--text)">Refresh status</button></div>
       <pre id="copilot-output" style="display:none;background:var(--surface2);padding:12px;border-radius:10px;white-space:pre-wrap;word-break:break-word;margin-top:14px;font-size:13px"></pre>
       <p class="meta">Linking opens GitHub's device sign-in. Rohost never sees your password — you approve on GitHub, and the sign-in stays on this machine.</p>
+    </div>
+    <div class="card"><div class="t">Working folder</div>
+      <div class="d">Where Rohost keeps its memory, files, goals and
+        workspace on this machine. Change it to any folder or drive you like —
+        for example a synced or larger drive.</div>
+      <div class="path" id="home-current">Loading…</div>
+      <div class="field">
+        <input id="home-path" type="text" autocomplete="off" spellcheck="false"
+          placeholder="New working folder, e.g. D:/rohost-data"
+          aria-label="Working folder path">
+        <button class="btn approve" id="home-save">Save</button></div>
+      <p class="meta" id="home-note">Saving creates the folder if needed.
+        Restart the app afterwards to fully switch; existing data is not
+        moved automatically.</p>
     </div></div></div></section>
 </main>
 
@@ -504,6 +526,27 @@ $('copilot-link').onclick=async()=>{
 };
 $('copilot-refresh').onclick=copilotStatus;
 copilotStatus();
+/* settings: working folder */
+async function loadSettings(){
+  try{const s=await(await fetch('/api/settings')).json();
+    $('home-current').textContent=s.home;
+    $('home-path').value=s.home;
+  }catch(e){$('home-current').textContent='Could not load settings: '+e}
+}
+$('home-save').onclick=async()=>{
+  const path=$('home-path').value.trim();
+  if(!path){$('home-note').textContent='Enter a folder path first.';return}
+  $('home-save').disabled=true;
+  try{const r=await(await fetch('/api/settings/home',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({path})})).json();
+    if(r.error){$('home-note').textContent='Could not save: '+r.error}
+    else{$('home-current').textContent=r.home;$('home-path').value=r.home;
+      $('home-note').textContent='Saved. '+r.note}
+  }catch(e){$('home-note').textContent='Could not save: '+e}
+  $('home-save').disabled=false;
+};
+loadSettings();
 refresh();refreshFiles();
 setInterval(()=>{refresh();refreshFiles()},15000);q.focus();
 </script></body></html>"""
@@ -546,6 +589,35 @@ def start_copilot_login() -> dict:
 
     threading.Thread(target=run, daemon=True).start()
     return {"running": True, "output": _login["output"]}
+
+
+def settings_payload() -> dict:
+    from .config import get
+    from .store import home
+    return {"home": str(home()),
+            "daily_run_cap": get("daily_run_cap", "50"),
+            "quiet_hours": get("quiet_hours", "22-7"),
+            "role": get("role", "")}
+
+
+def set_home(path: str) -> dict:
+    from pathlib import Path
+
+    from .config import set_value
+    from .layout import init_layout
+    raw = (path or "").strip()
+    if not raw:
+        return {"error": "path is empty"}
+    target = Path(raw).expanduser()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        init_layout(target)
+    except OSError as e:
+        return {"error": str(e)}
+    set_value("home", str(target))
+    return {"home": str(target),
+            "note": "Restart the app to fully switch to the new working "
+                    "folder. Existing data was not moved."}
 
 
 def state_payload(store: Store) -> dict:
@@ -597,6 +669,9 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 self._send(json.dumps({"running": _login["running"],
                                        "output": _login["output"]}).encode(),
                            "application/json")
+            elif self.path == "/api/settings":
+                self._send(json.dumps(settings_payload()).encode(),
+                           "application/json")
             elif self.path == "/api/state":
                 self._send(json.dumps(state_payload(store)).encode(),
                            "application/json")
@@ -609,7 +684,10 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             else:
                 length = int(self.headers.get("Content-Length", 0))
                 data = json.loads(self.rfile.read(length) or b"{}")
-            if self.path == "/api/copilot/login":
+            if self.path == "/api/settings/home":
+                self._send(json.dumps(set_home(data.get("path", ""))).encode(),
+                           "application/json")
+            elif self.path == "/api/copilot/login":
                 self._send(json.dumps(start_copilot_login()).encode(),
                            "application/json")
             elif self.path == "/api/ask":
