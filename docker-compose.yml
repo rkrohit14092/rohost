@@ -1,0 +1,14 @@
+services:
+  rohost:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Fine-grained PAT with the Copilot Requests permission. Never commit it.
+      COPILOT_GITHUB_TOKEN: ${COPILOT_GITHUB_TOKEN}
+    volumes:
+      # The whole agent home (memory, goals, workspace) lives here and
+      # survives VM/container replacement — the agent's home dir.
+      - rohost-home:/home/rohost/.rohost
+
+volumes:
+  rohost-home:

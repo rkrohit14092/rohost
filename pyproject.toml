@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rohost"
+version = "0.1.0"
+description = "Rohost — an open-source personal agent runtime powered by Muse"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+rohost = "rohost.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.40"]
+vault = ["keyring>=24"]

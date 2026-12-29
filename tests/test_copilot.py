@@ -1,0 +1,38 @@
+import os
+import tempfile
+import unittest
+
+os.environ["ROHOST_HOME"] = tempfile.mkdtemp()
+
+from rohost import copilot  # noqa: E402
+
+
+class CopilotTest(unittest.TestCase):
+    def test_command_is_narrow_and_denies_dangerous(self):
+        cmd = copilot.build_command("hello")
+        joined = " ".join(cmd)
+        self.assertIn("--agent=rohost", joined)
+        self.assertIn("--allow-tool=", joined)
+        self.assertIn("shell(rm)", joined)
+        self.assertIn("shell(git push)", joined)
+        self.assertNotIn("--allow-all", joined)
+        self.assertNotIn("--yolo", joined)
+
+    def test_prompt_injects_memory_and_goals(self):
+        prompt = copilot.build_prompt(
+            "plan my day",
+            [{"text": "Lives in Springfield"}],
+            [{"title": "Switch jobs", "detail": "above 25 LPA"}])
+        self.assertIn("Lives in Springfield", prompt)
+        self.assertIn("Switch jobs", prompt)
+        self.assertIn("plan my day", prompt)
+        self.assertIn("Ask before", prompt)
+
+    def test_dry_run_needs_no_copilot(self):
+        code, out = copilot.run("hi", [], [], dry_run=True)
+        self.assertEqual(code, 0)
+        self.assertIn("DRY RUN", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
