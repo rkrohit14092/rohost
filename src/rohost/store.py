@@ -12,6 +12,8 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .log import log
+
 
 def home() -> Path:
     from .config import get
@@ -102,6 +104,8 @@ class Store:
             "INSERT INTO approvals(action,payload,created) VALUES(?,?,?)",
             (action, _j.dumps(payload), _now().isoformat()))
         self.conn.commit()
+        log("approval", f"#{cur.lastrowid} created: {action} "
+                        "(waiting for your decision)")
         return cur.lastrowid
 
     def approval_list(self, status: str = "pending") -> list[dict]:
@@ -119,10 +123,13 @@ class Store:
             "SELECT * FROM approvals WHERE id=? AND status='pending'",
             (aid,)).fetchone()
         if not row:
+            log("approval", f"#{aid} decide ignored — not pending")
             return None
         self.conn.execute("UPDATE approvals SET status=? WHERE id=?",
                           ("approved" if approve else "denied", aid))
         self.conn.commit()
+        log("approval", f"#{aid} {'approved' if approve else 'denied'}: "
+                        f"{row['action']}")
         return {"id": aid, "action": row["action"],
                 "payload": _j.loads(row["payload"]),
                 "status": "approved" if approve else "denied"}

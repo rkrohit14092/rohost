@@ -20,6 +20,7 @@ import os
 import urllib.request
 
 from .copilot import build_prompt
+from .log import log
 
 
 def brain() -> str:
@@ -52,16 +53,21 @@ def run_local(request: str, memories: list, goals: list,
     model = os.environ.get("ROHOST_MODEL", "llama3.1")
     url, payload = build_payload(prompt, model, local_url())
     if dry_run:
+        log("local", "dry run — local model not called")
         return 0, (f"DRY RUN — local brain, nothing leaves this machine\n"
                    f"POST {url} model={model}\n\n{prompt}")
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"})
+    log("local", f"run started (model {model})")
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
             data = json.loads(resp.read())
     except Exception as e:
+        log("local", f"run error: {e}")
         return 1, (f"Local model unreachable at {url} ({e}).\n"
                    "Start one: `ollama serve && ollama pull llama3.1` "
                    "or point ROHOST_LOCAL_URL at LM Studio/vLLM.")
-    return 0, parse_response(data)
+    out = parse_response(data)
+    log("local", f"run finished ({len(out)} chars)")
+    return 0, out

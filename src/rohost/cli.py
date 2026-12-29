@@ -8,6 +8,7 @@ import time
 
 from . import __version__, copilot
 from .layout import backup, goal_workspace, init_layout, person_add
+from .log import log
 from .mcp_server import serve
 from .store import Store, home
 
@@ -35,8 +36,9 @@ def cmd_tick(store, args) -> int:
     """Run every due scheduled job through Copilot. Cron/systemd/daemon call this."""
     due = store.due_schedules()
     if not due:
-        print("nothing due")
+        log("schedule", "tick — nothing due")
         return 0
+    log("schedule", f"tick — {len(due)} job(s) due")
     memories, goals = _context(store)
     from .local_brain import brain, run_local
     import os as _os
@@ -44,10 +46,12 @@ def cmd_tick(store, args) -> int:
     today = store.runs_today()
     for job in due:
         if today >= cap:
-            print(f"daily run cap {cap} reached; skipping {job['name']}")
+            log("schedule", f"daily run cap {cap} reached; "
+                            f"skipping {job['name']}")
             continue
         today += 1
         runner = run_local if brain() == "local" else copilot.run
+        log("schedule", f"job #{job['id']} '{job['name']}' started")
         code, out = runner(job["prompt"], memories, goals,
                            dry_run=args.dry_run)
         status = "ok" if code == 0 else f"failed({code})"
@@ -63,6 +67,7 @@ def cmd_tick(store, args) -> int:
                 notify(store, "Rohost needs your permission",
                        f"{len(pending)} approval(s) waiting — open Rohost UI "
                        "or run: rohost approvals")
+        log("schedule", f"job #{job['id']} '{job['name']}' {status}")
         print(f"[{job['name']}] {status}\n{out}\n")
     return 0
 
@@ -204,7 +209,8 @@ def main(argv=None) -> int:
     if args.cmd == "tick":
         return cmd_tick(store, args)
     if args.cmd == "daemon":
-        print("daemon running; Ctrl-C to stop")
+        log("daemon", f"running (tick every {args.interval}s); "
+                      "Ctrl-C to stop")
         try:
             while True:
                 cmd_tick(store, argparse.Namespace(dry_run=False))

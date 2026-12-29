@@ -12,6 +12,9 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
+
+from .log import log
 
 DEFAULT_ALLOW = ["write", "shell(git:*)", "shell(ls:*)", "shell(cat:*)"]
 DEFAULT_DENY = ["shell(rm)", "shell(git push)", "shell(sudo)"]
@@ -91,9 +94,25 @@ def run(request: str, memories: list[dict], goals: list[dict],
     prompt = build_prompt(request, memories, goals)
     cmd = build_command(prompt)
     if dry_run:
+        log("copilot", "dry run — command not executed")
         return 0, "DRY RUN — would execute:\n" + " ".join(
             [cmd[0], "-p", "<prompt below>"] + cmd[3:]) + "\n\n" + prompt
     if not copilot_available():
+        log("copilot", "run skipped — Copilot CLI not installed/linked")
         return 127, INSTALL_HINT
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    return proc.returncode, (proc.stdout or proc.stderr).strip()
+    log("copilot", f"run started (prompt {len(prompt)} chars, "
+                   f"timeout {timeout}s)")
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        log("copilot", f"run timed out after {time.monotonic()-started:.1f}s")
+        raise
+    except Exception as e:  # noqa: BLE001
+        log("copilot", f"run error after {time.monotonic()-started:.1f}s: {e}")
+        raise
+    out = (proc.stdout or proc.stderr).strip()
+    log("copilot", f"run finished in {time.monotonic()-started:.1f}s "
+                   f"(exit {proc.returncode}, {len(out)} chars)")
+    return proc.returncode, out

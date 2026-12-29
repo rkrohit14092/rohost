@@ -114,6 +114,9 @@ def handle(store: Store, msg: dict) -> dict | None:
 
 
 def serve(store: Store | None = None, stdin=None, stdout=None) -> None:
+    from .log import log, set_stream
+    set_stream(sys.stderr)  # stdout is the MCP protocol channel
+    log("mcp", "server started (stdio)")
     store = store or Store()
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout

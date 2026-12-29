@@ -12,9 +12,12 @@ import shutil
 import subprocess
 import urllib.request
 
+from .log import log
+
 
 def notify(store, title: str, body: str = "") -> int:
     nid = store.notification_add(title, body)
+    log("notify", f"#{nid} {title}")
     # Quiet hours 22:00-07:00: store silently, no desktop/webhook ping
     # unless it needs permission.
     import datetime

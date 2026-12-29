@@ -13,6 +13,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import copilot
+from .log import log, snippet
 from .local_brain import brain, run_local
 from .store import Store
 
@@ -672,12 +673,15 @@ def copilot_status() -> dict:
 
 def start_copilot_login() -> dict:
     if _login["running"]:
+        log("copilot", "link already in progress")
         return {"running": True, "output": _login["output"]}
     if not shutil.which("copilot"):
+        log("copilot", "link requested but Copilot CLI not installed")
         return {"running": False,
                 "output": ["Copilot CLI not installed. Install it first: "
                            "npm install -g @github/copilot"]}
     _login.update(running=True, output=[])
+    log("copilot", "link started — waiting for approval on GitHub")
 
     def run():
         try:
@@ -690,8 +694,10 @@ def start_copilot_login() -> dict:
             _login["output"].append(
                 "Done." if proc.returncode == 0 else
                 f"Login exited with code {proc.returncode}.")
+            log("copilot", f"link finished (exit {proc.returncode})")
         except Exception as e:  # noqa: BLE001
             _login["output"].append(f"Could not start login: {e}")
+            log("copilot", f"link error: {e}")
         finally:
             _login["running"] = False
 
@@ -721,8 +727,10 @@ def set_home(path: str) -> dict:
         target.mkdir(parents=True, exist_ok=True)
         init_layout(target)
     except OSError as e:
+        log("settings", f"working folder change failed: {e}")
         return {"error": str(e)}
     set_value("home", str(target))
+    log("settings", f"working folder set to {target}")
     return {"home": str(target),
             "note": "Restart the app to fully switch to the new working "
                     "folder. Existing data was not moved."}
@@ -736,7 +744,9 @@ def state_payload(store: Store) -> dict:
 
 
 def ask(store: Store, text: str) -> str:
+    log("chat", f'ask received: "{snippet(text)}" ({len(text or "")} chars)')
     if brain() != "local" and not copilot.copilot_available():
+        log("chat", "no reply — Copilot not linked yet")
         return ("Hi! I'm Rohost, but my brain isn't linked yet. "
                 "Open Settings and click \"Link Copilot\" "
                 "(install first with: npm install -g @github/copilot), "
@@ -746,15 +756,19 @@ def ask(store: Store, text: str) -> str:
     try:
         code, out = runner(text, memories, goals)
     except subprocess.TimeoutExpired:
+        log("chat", "ask timed out")
         return ("That took too long and timed out. Copilot may not be "
                 "linked yet — open Settings and use "
                 "\"Link Copilot\", then try again.")
     except Exception as e:  # noqa: BLE001
+        log("chat", f"ask error: {e}")
         return f"Something went wrong: {e}"
     if not (out or "").strip():
+        log("chat", f"empty reply (exit {code})")
         return ("Copilot returned an empty reply (exit "
                 f"{code}). It may not be linked yet — open Settings and "
                 "use \"Link Copilot\", then try again.")
+    log("chat", f"reply sent ({len(out)} chars)")
     return out
 
 
@@ -762,8 +776,20 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
     store = Store()
 
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
+        _status = 0
+
+        def send_response(self, code, message=None):
+            self._status = code
+            super().send_response(code, message)
+
+        def log_message(self, format, *args):  # noqa: A002
+            # One clean line per request; query string dropped so nothing
+            # sensitive in a URL ever reaches the terminal log.
+            path = (self.path or "").split("?", 1)[0]
+            log("http", f"{self.command} {path} -> {self._status}")
+
+        def log_error(self, format, *args):  # noqa: A002
+            log("http", "error: " + (format % args))
 
         def _send(self, body: bytes, ctype: str):
             self.send_response(200)
@@ -825,6 +851,8 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 decided = store.approval_decide(data["id"], bool(data["approve"]))
                 reply = "denied"
                 if decided and decided["status"] == "approved":
+                    log("approval", f"#{data['id']} executing "
+                                    f"{decided['action']}")
                     from .browser import browse
                     a = decided["payload"]
                     reply = str(browse(a["url"], action=a.get("action", "click"),
@@ -838,16 +866,22 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 from .store import home
                 name = parse_qs(urlparse(self.path).query)["name"][0]
                 dest = init_layout(home()) / "workspace" / "user" / name
-                dest.write_bytes(self.rfile.read(
-                    int(self.headers.get("Content-Length", 0))))
+                blob = self.rfile.read(
+                    int(self.headers.get("Content-Length", 0)))
+                dest.write_bytes(blob)
+                log("upload", f"{name} saved ({len(blob)} bytes)")
                 self._send(json.dumps({"saved": str(dest)}).encode(),
                            "application/json")
             elif self.path == "/api/remember":
                 store.remember(data.get("text", ""))
+                log("memory", f"remembered "
+                              f"({len(data.get('text', ''))} chars)")
                 self._send(b'{"ok":true}', "application/json")
             else:
                 self.send_response(404)
                 self.end_headers()
 
-    print(f"Rohost UI: http://{host}:{port}  (local only, Ctrl-C to stop)")
+    log("server", f"Rohost UI: http://{host}:{port} "
+                  "(local only, Ctrl-C to stop)")
+    log("server", "action log on — every request/action prints here")
     ThreadingHTTPServer((host, port), Handler).serve_forever()
