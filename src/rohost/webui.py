@@ -298,17 +298,17 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
   </div>
   <div class="side-label">Workspace</div>
   <nav id="nav">
-    <button data-view="chat" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="lbl">Chat</span></button>
-    <button data-view="goals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="lbl">Goals</span><span class="badge" id="b-goals"></span></button>
-    <button data-view="schedules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span class="lbl">Schedules</span><span class="badge" id="b-schedules"></span></button>
-    <button data-view="approvals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg><span class="lbl">Approvals</span><span class="badge alert" id="b-approvals"></span></button>
-    <button data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span class="lbl">Library / Files</span><span class="badge" id="b-library"></span></button>
-    <button data-view="memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="lbl">Memory</span><span class="badge" id="b-memory"></span></button>
-    <button data-view="notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span><span class="badge" id="b-notifications"></span></button>
-    <button data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="lbl">Settings</span></button>
+    <button type="button" data-view="chat" class="active" onclick="showView(\'chat\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="lbl">Chat</span></button>
+    <button type="button" data-view="goals" onclick="showView(\'goals\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="lbl">Goals</span><span class="badge" id="b-goals"></span></button>
+    <button type="button" data-view="schedules" onclick="showView(\'schedules\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span class="lbl">Schedules</span><span class="badge" id="b-schedules"></span></button>
+    <button type="button" data-view="approvals" onclick="showView(\'approvals\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg><span class="lbl">Approvals</span><span class="badge alert" id="b-approvals"></span></button>
+    <button type="button" data-view="library" onclick="showView(\'library\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span class="lbl">Library / Files</span><span class="badge" id="b-library"></span></button>
+    <button type="button" data-view="memory" onclick="showView(\'memory\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="lbl">Memory</span><span class="badge" id="b-memory"></span></button>
+    <button type="button" data-view="notifications" onclick="showView(\'notifications\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span><span class="badge" id="b-notifications"></span></button>
+    <button type="button" data-view="settings" onclick="showView(\'settings\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="lbl">Settings</span></button>
   </nav>
   <div class="side-foot"><b><span class="dot"></span>Runs on this machine</b>
-    Brain: GitHub Copilot. Memory, files and schedules stay local.
+    Brain: Copilot. Memory, files and schedules stay local.
     <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
       Developed by <a href="https://github.com/rkrohit14092" target="_blank"
         rel="noopener" style="color:var(--accent);font-weight:650;text-decoration:none">Rohit Kumar</a>
@@ -369,14 +369,14 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
     <h3>Notifications</h3><p class="lede">Updates from background work and check-ins.</p>
     <div id="list-notifications"></div></div></div></section>
   <section class="view" id="view-settings"><div class="panel"><div class="panel-inner">
-    <h3>Settings</h3><p class="lede">Connect Rohost's brain — GitHub Copilot — once, on this machine.</p>
-    <div class="card"><div class="t">GitHub Copilot</div>
+    <h3>Settings</h3><p class="lede">Connect Rohost's brain — Copilot — once, on this machine.</p>
+    <div class="card"><div class="t">Copilot</div>
       <div class="d" id="copilot-status">Checking…</div>
       <div id="copilot-install" style="display:none">
         <p class="d">Install the Copilot CLI first, then come back here:</p>
         <pre style="background:var(--surface2);padding:10px 12px;border-radius:10px">npm install -g @github/copilot</pre></div>
       <div class="actions" style="display:flex;gap:8px;margin-top:14px">
-        <button class="btn approve" id="copilot-link">Link GitHub Copilot</button>
+        <button class="btn approve" id="copilot-link">Link Copilot</button>
         <button class="btn deny" id="copilot-refresh" style="color:var(--text)">Refresh status</button></div>
       <pre id="copilot-output" style="display:none;background:var(--surface2);padding:12px;border-radius:10px;white-space:pre-wrap;word-break:break-word;margin-top:14px;font-size:13px"></pre>
       <p class="meta">Linking opens GitHub's device sign-in. Rohost never sees your password — you approve on GitHub, and the sign-in stays on this machine.</p>
@@ -396,7 +396,7 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
         moved automatically.</p>
     </div>
     <div class="card"><div class="t">About Rohost</div>
-      <div class="d">Open-source personal agent. Brain: GitHub Copilot.
+      <div class="d">Open-source personal agent. Brain: Copilot.
         Body, memory and files: this machine.</div>
       <p class="meta">Developed by
         <a href="https://github.com/rkrohit14092" target="_blank" rel="noopener"
@@ -406,6 +406,23 @@ pre{margin:10px 0;padding:12px 14px;border-radius:13px;
 </main>
 
 <script>
+/* Navigation first, defined before anything else can fail. */
+var TITLES={chat:'Chat',goals:'Goals',schedules:'Schedules',
+  approvals:'Approvals',memory:'Memory',notifications:'Notifications',
+  library:'Library / Files',settings:'Settings'};
+window.showView=function(view){
+  try{
+    document.querySelectorAll('#nav button').forEach(function(b){
+      b.classList.toggle('active',b.dataset.view===view)});
+    document.querySelectorAll('.view').forEach(function(v){
+      v.classList.toggle('active',v.id==='view-'+view)});
+    var t=document.getElementById('view-title');
+    if(t)t.textContent=TITLES[view]||view;
+    if(typeof refresh==='function')refresh();
+    if(view==='settings'&&typeof copilotStatus==='function')copilotStatus();
+    if(view==='settings'&&typeof loadSettings==='function')loadSettings();
+  }catch(e){console.error('showView',e)}
+};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>(
   {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -419,22 +436,14 @@ const SUGGESTIONS=[
   'Plan my day around my goals',
   'Check in on my scheduled work',
   'Remember that I prefer short status updates'];
-$('chips').innerHTML=SUGGESTIONS.map(s=>
+try{$('chips').innerHTML=SUGGESTIONS.map(s=>
   '<button class="chip" type="button">'+esc(s)+'</button>').join('');
 document.querySelectorAll('.chip').forEach(c=>
-  c.onclick=()=>{q.value=c.textContent;submit()});
+  c.onclick=()=>{q.value=c.textContent;submit()})}catch(e){console.error(e)}
 
 /* navigation */
-const TITLES={chat:'Chat',goals:'Goals',schedules:'Schedules',
-  approvals:'Approvals',memory:'Memory',notifications:'Notifications',library:'Library / Files',settings:'Settings'};
-document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('#nav button').forEach(x=>
-    x.classList.toggle('active',x===b));
-  document.querySelectorAll('.view').forEach(v=>
-    v.classList.toggle('active',v.id==='view-'+b.dataset.view));
-  $('view-title').textContent=TITLES[b.dataset.view];
-  refresh();
-});
+document.querySelectorAll('#nav button').forEach(b=>
+  b.addEventListener('click',()=>showView(b.dataset.view)));
 
 /* chat */
 function scroll(){chat.scrollTop=chat.scrollHeight}
@@ -457,11 +466,21 @@ async function submit(){
   q.value='';q.style.height='auto';$('send').disabled=true;
   addMsg(text,'me');const wait=addTyping();
   try{
-    const r=await(await fetch('/api/ask',{method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text})})).json();
-    wait.textContent=r.reply||'(no reply)';
-  }catch(e){wait.textContent='Something went wrong reaching Rohost: '+e}
+    const ctl=new AbortController();
+    const timer=setTimeout(()=>ctl.abort(),120000);
+    let r;
+    try{
+      r=await(await fetch('/api/ask',{method:'POST',signal:ctl.signal,
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text})})).json();
+    }finally{clearTimeout(timer)}
+    wait.textContent=r.reply||'Rohost returned an empty reply. '+
+      'Check Settings: is Copilot linked?';
+  }catch(e){
+    wait.textContent=(e&&e.name==='AbortError')
+      ? 'That took too long and timed out. Copilot may not be linked yet — '+
+        'open Settings and use "Link Copilot", then try again.'
+      : 'Something went wrong reaching Rohost: '+e}
   $('send').disabled=false;q.focus();scroll();refresh();
 }
 $('composer').onsubmit=e=>{e.preventDefault();submit()};
@@ -588,7 +607,7 @@ async function refreshFiles(){
       'No files yet. Use the attach button in chat to add one.');
   }catch(e){}
 }
-/* settings: link GitHub Copilot */
+/* settings: link Copilot */
 let loginTimer=null;
 async function copilotStatus(){
   try{const s=await(await fetch('/api/copilot')).json();
@@ -603,7 +622,7 @@ async function pollLogin(){
   try{const s=await(await fetch('/api/copilot/login')).json();
     const out=$('copilot-output');
     out.style.display='block';
-    out.textContent=s.output.join('\n')||'Starting sign-in…';
+    out.textContent=s.output.join('\\n')||'Starting sign-in…';
     if(!s.running){clearInterval(loginTimer);loginTimer=null;
       $('copilot-link').disabled=false;copilotStatus();}
   }catch(e){}
@@ -614,7 +633,7 @@ $('copilot-link').onclick=async()=>{
   pollLogin();loginTimer=setInterval(pollLogin,1500);
 };
 $('copilot-refresh').onclick=copilotStatus;
-copilotStatus();
+try{copilotStatus()}catch(e){console.error(e)}
 /* settings: working folder */
 async function loadSettings(){
   try{const s=await(await fetch('/api/settings')).json();
@@ -635,8 +654,8 @@ $('home-save').onclick=async()=>{
   }catch(e){$('home-note').textContent='Could not save: '+e}
   $('home-save').disabled=false;
 };
-loadSettings();
-refresh();refreshFiles();
+try{loadSettings()}catch(e){console.error(e)}
+try{refresh();refreshFiles()}catch(e){console.error(e)}
 setInterval(()=>{refresh();refreshFiles()},15000);q.focus();
 </script></body></html>"""
 
@@ -717,9 +736,25 @@ def state_payload(store: Store) -> dict:
 
 
 def ask(store: Store, text: str) -> str:
+    if brain() != "local" and not copilot.copilot_available():
+        return ("Hi! I'm Rohost, but my brain isn't linked yet. "
+                "Open Settings and click \"Link Copilot\" "
+                "(install first with: npm install -g @github/copilot), "
+                "approve on GitHub, then ask me again.")
     memories, goals = store.recall(limit=30), store.goal_list()
     runner = run_local if brain() == "local" else copilot.run
-    code, out = runner(text, memories, goals)
+    try:
+        code, out = runner(text, memories, goals)
+    except subprocess.TimeoutExpired:
+        return ("That took too long and timed out. Copilot may not be "
+                "linked yet — open Settings and use "
+                "\"Link Copilot\", then try again.")
+    except Exception as e:  # noqa: BLE001
+        return f"Something went wrong: {e}"
+    if not (out or "").strip():
+        return ("Copilot returned an empty reply (exit "
+                f"{code}). It may not be linked yet — open Settings and "
+                "use \"Link Copilot\", then try again.")
     return out
 
 
@@ -780,7 +815,10 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 self._send(json.dumps(start_copilot_login()).encode(),
                            "application/json")
             elif self.path == "/api/ask":
-                reply = ask(store, data.get("text", ""))
+                try:
+                    reply = ask(store, data.get("text", ""))
+                except Exception as e:  # noqa: BLE001
+                    reply = f"Something went wrong: {e}" 
                 self._send(json.dumps({"reply": reply}).encode(),
                            "application/json")
             elif self.path == "/api/approve":

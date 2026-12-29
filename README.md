@@ -24,7 +24,7 @@ many developers already have — **Copilot**:
 
 Same purpose as a full personal agent — remember, track goals, work in
 the background, act on sites, ask before consequences — but the brain is
-GitHub Copilot.
+Copilot.
 
 Copilot alone is a coding assistant in a session. Rohost gives it a life outside
 the session: durable memory of you, goals it tracks, jobs that run while
