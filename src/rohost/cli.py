@@ -234,9 +234,8 @@ def main(argv=None) -> int:
         from .app import run_app
         return run_app()
     if args.cmd == "ui":
-        from .webui import serve_ui
-        serve_ui(port=args.port)
-        return 0
+        from .nodeui import run_ui
+        return run_ui(port=args.port)
     if args.cmd == "approvals":
         if args.decision and args.id:
             d = store.approval_decide(args.id, args.decision == "approve")

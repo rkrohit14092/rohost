@@ -6,6 +6,7 @@ schedules in the sidebar, approvals stay explicit. Stdlib only.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -18,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import copilot
+from .buildinfo import build_info, version_stamp
 from .fastpath import quick_reply
 from .log import log, snippet
 from .local_brain import brain, run_local
@@ -538,7 +540,8 @@ a:focus-visible,select:focus-visible{
     <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
       Developed by <a href="https://github.com/rkrohit14092" target="_blank"
         rel="noopener" style="color:var(--accent);font-weight:650;text-decoration:none">Rohit Kumar</a>
-    </div></div>
+    </div>
+    <div id="side-version" style="margin-top:8px;font-size:11px;opacity:.75">Rohost __ROHOST_BUILD__</div></div>
 </aside>
 
 <main>
@@ -585,7 +588,8 @@ a:focus-visible,select:focus-visible{
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></button>
       </form>
       <div class="hint">Enter to send · Shift+Enter for a new line ·
-        Rohost asks before anything consequential</div>
+        Rohost asks before anything consequential ·
+        <span id="build-stamp">Rohost __ROHOST_BUILD__</span></div>
     </div>
   </section>
 
@@ -705,6 +709,7 @@ a:focus-visible,select:focus-visible{
     <div class="card"><div class="t">About Rohost</div>
       <div class="d">Open-source personal agent. Brain: Copilot.
         Body, memory and files: this machine.</div>
+      <p class="meta">Version <span id="about-version">__ROHOST_BUILD__</span></p>
       <p class="meta">Developed by
         <a href="https://github.com/rkrohit14092" target="_blank" rel="noopener"
           style="color:var(--accent);font-weight:650;text-decoration:none">Rohit Kumar</a>
@@ -1595,6 +1600,11 @@ setInterval(()=>{refreshFiles()},15000);q.focus();
 </script></body></html>"""
 
 
+def render_page() -> str:
+    """The UI page with the build stamp filled in (footer + About)."""
+    return PAGE.replace("__ROHOST_BUILD__", version_stamp())
+
+
 _login = {"running": False, "output": []}
 
 
@@ -1756,6 +1766,7 @@ def settings_payload() -> dict:
     from .store import home
     init_layout()  # seed persona files so the paths below exist
     return {"home": str(home()),
+            "version": build_info(),
             "skills": builtin_skills(),
             "persona": persona_files(),
             "daily_run_cap": get("daily_run_cap", "50"),
@@ -1977,7 +1988,74 @@ def ask(store: Store, text: str, conversation_id=None) -> str:
     return reply
 
 
-def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
+def probe_existing_server(host: str, port: int,
+                          timeout: float = 0.8) -> dict | None:
+    """What is already listening on host:port, if anything.
+
+    Returns None when nothing answers (port free), a build-info dict
+    (``app == "rohost"``) for a Rohost server — including older builds
+    with no /api/version, recognised by their page title — or
+    ``{"app": "other"}`` when some other program holds the port.
+    """
+    def get(path: str) -> tuple[int, str]:
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        try:
+            conn.request("GET", path,
+                         headers={"User-Agent": "rohost-probe"})
+            resp = conn.getresponse()
+            body = resp.read(65536).decode("utf-8", "replace")
+            return resp.status, body
+        finally:
+            conn.close()
+
+    try:
+        status, body = get("/api/version")
+    except OSError:
+        return None  # connection refused / unreachable: port is free
+    if status == 200:
+        try:
+            data = json.loads(body)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and data.get("app") == "rohost":
+            return {**data, "legacy": False}
+    # Something is listening but it is not a current Rohost build.
+    # Older Rohost builds serve the page for every path, so check it.
+    try:
+        _status, body = get("/")
+    except OSError:
+        return {"app": "other", "stamp": None}
+    if "<title>Rohost" in body:
+        return {"app": "rohost", "legacy": True,
+                "stamp": "older build (no version stamp)"}
+    return {"app": "other", "stamp": None}
+
+
+def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
+    url = f"http://{host}:{port}"
+    existing = probe_existing_server(host, port)
+    if existing is not None and existing.get("app") == "rohost":
+        # The classic stale-UI trap: an old `rohost ui` in another
+        # terminal still owns the port, so the browser keeps showing
+        # old code no matter how often the user pulls/reinstalls.
+        log("server", f"WARNING: Rohost is already running at {url} "
+                      f"({existing.get('stamp') or 'unknown build'}) — "
+                      "probably an older `rohost ui` still open in "
+                      "another terminal.")
+        log("server", f"This terminal's build is {version_stamp()}, "
+                      "but it will NOT take over the port, so your "
+                      "browser will keep showing the already-running "
+                      "server.")
+        log("server", "To load the new build: stop the old server "
+                      "(Ctrl-C in its terminal), then run `rohost ui` "
+                      f"again — or run this one elsewhere: "
+                      f"`rohost ui --port {port + 1}`.")
+        return 0
+    if existing is not None:
+        log("server", f"ERROR: port {port} is already used by another "
+                      f"program (not Rohost). Close it, or run "
+                      f"`rohost ui --port {port + 1}`.")
+        return 1
     store = Store()
 
     class Handler(BaseHTTPRequestHandler):
@@ -1996,10 +2074,21 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
         def log_error(self, format, *args):  # noqa: A002
             log("http", "error: " + (format % args))
 
+        def _no_cache(self):
+            # Never let the browser cache the page or API replies:
+            # after an update, a cached page looks exactly like
+            # "the update did nothing".
+            self.send_header("Cache-Control",
+                             "no-store, no-cache, must-revalidate, "
+                             "max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
+
         def _send(self, body: bytes, ctype: str, status: int = 200):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
+            self._no_cache()
             self.end_headers()
             self.wfile.write(body)
 
@@ -2018,7 +2107,9 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             return None
 
         def do_GET(self):
-            if self.path == "/api/files":
+            if urlparse(self.path).path == "/api/version":
+                self._json(build_info())
+            elif self.path == "/api/files":
                 from .store import home
                 files = []
                 for sub in ("workspace/user", "workspace/your_files"):
@@ -2065,7 +2156,8 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 else:
                     self._json({"chat": chat})
             else:
-                self._send(PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                self._send(render_page().encode("utf-8"),
+                           "text/html; charset=utf-8")
 
         def do_POST(self):
             if self.path.startswith("/api/upload"):
@@ -2100,7 +2192,7 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 # produces them, then done with the full saved reply.
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
+                self._no_cache()
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
                 try:
@@ -2175,6 +2267,7 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 self._send(b'{"ok":true}', "application/json; charset=utf-8")
             else:
                 self.send_response(404)
+                self._no_cache()
                 self.end_headers()
 
         def do_DELETE(self):
@@ -2187,7 +2280,25 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             else:
                 self._json({"error": "not found"}, 404)
 
-    log("server", f"Rohost UI: http://{host}:{port} "
+    class Server(ThreadingHTTPServer):
+        # No SO_REUSEADDR: on some platforms it lets a second server
+        # bind the same port silently, and the browser may keep
+        # talking to the old one.
+        allow_reuse_address = False
+        daemon_threads = True
+
+    try:
+        server = Server((host, port), Handler)
+    except OSError as e:
+        log("server", f"ERROR: could not start on {url} ({e}). "
+                      "Something else may have just taken the port — "
+                      f"try `rohost ui --port {port + 1}`.")
+        return 1
+    log("server", f"Rohost {version_stamp()} UI: {url} "
                   "(local only, Ctrl-C to stop)")
     log("server", "action log on — every request/action prints here")
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        log("server", "stopped")
+    return 0

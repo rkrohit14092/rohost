@@ -1,0 +1,1 @@
+{"description":"Rohost web UI — zero-dependency Node server + static frontend, proxying /api/* to the Python backend","engines":{"node":">=18"},"name":"rohost-ui","private":true,"scripts":{"start":"node server.mjs"},"type":"module","version":"0.1.0"}

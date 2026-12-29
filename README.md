@@ -43,11 +43,14 @@ copilot login
 
 # 2. The body
 git clone <this-repo> rohost && cd rohost
-pip install -e .
-rohost init
-rohost doctor
+pip install -e ".[browser]"
+playwright install chromium
+rohost setup --role developer
 
-# 3. Teach it who you are, then put it to work
+# 3. The UI (Node frontend + Python backend, started together)
+rohost ui        # then open http://127.0.0.1:8765
+
+# 4. Teach it who you are, then put it to work
 rohost remember "I prefer short status updates"
 rohost goal add "Ship the release" --detail "first version by end of month"
 rohost ask "Research 5 options matching my goals and summarise"
@@ -57,6 +60,28 @@ rohost daemon   # runs scheduled jobs through Copilot while you're away
 
 No Copilot yet? `rohost ask --dry-run "..."` shows the exact command and prompt
 Rohost would send. Nothing is faked.
+
+### Web UI
+
+`rohost ui` starts everything: the Python backend (agent logic) on
+port 8766 and the Node frontend in `ui/` on
+http://127.0.0.1:8765. The frontend is zero-dependency Node
+(built-in http server, no `npm install`, no build step) and proxies
+`/api/*` — including the live chat stream — to the backend. You can
+also run the pieces yourself:
+
+```bash
+rohost ui                       # backend + Node UI together (recommended)
+node ui/server.mjs              # Node UI only (expects a backend on 8766)
+cd ui && npm start              # same, via package.json
+```
+
+Updating: `git pull`, `pip install -e ".[browser]"`, restart
+`rohost ui`. The build stamp under the composer (and in
+Settings → About) shows exactly which build is serving; pages are
+served no-cache, and if an older `rohost ui` still holds the port,
+the new one says so instead of silently serving old code. If Node
+is missing, `rohost ui` falls back to the built-in Python UI.
 
 ## Use it inside VS Code / Copilot CLI
 

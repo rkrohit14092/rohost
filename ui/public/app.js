@@ -1,0 +1,765 @@
+'use strict';
+/* Rohost frontend — talks to the Python backend via /api/* (proxied
+   by ui/server.mjs). No framework, no build step. */
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
+  (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+           "'": '&#39;'}[c]));
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const text = await r.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (e) { /* not json */ }
+  if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
+  return data;
+}
+const post = (path, body) => api(path, {method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify(body || {})});
+
+/* animated mascot (Rohost's own house/host character) */
+const MASCOT = '<svg class="logo-mark mascot" viewBox="0 0 64 64" fill="none"'
+  + ' stroke="currentColor" stroke-width="4" stroke-linecap="round"'
+  + ' stroke-linejoin="round" aria-hidden="true"><g class="m-bob">'
+  + '<path d="M9 29 L32 11 L55 29"/>'
+  + '<path d="M17 25 V49 a4 4 0 0 0 4 4 H43 a4 4 0 0 0 4-4 V25"/>'
+  + '<circle class="m-eye" cx="26" cy="37" r="2.7" fill="currentColor" stroke="none"/>'
+  + '<circle class="m-eye" cx="38" cy="37" r="2.7" fill="currentColor" stroke="none"/>'
+  + '<path d="M27.5 44 Q32 47.5 36.5 44"/>'
+  + '<path class="m-arm" d="M47 41 Q54 38 55.5 30"/>'
+  + '<path class="m-spark" d="M52 4 l1.4 3.6 L57 9 l-3.6 1.4 L52 14'
+  + ' l-1.4-3.6 L47 9 l3.6-1.4z" fill="currentColor" stroke="none"/>'
+  + '</g></svg>';
+$('brand-mark').innerHTML = MASCOT;
+$('welcome-avatar').innerHTML = MASCOT;
+
+let workingCount = 0;
+function setWorking(on) {
+  workingCount = Math.max(0, workingCount + (on ? 1 : -1));
+  document.body.classList.toggle('working', workingCount > 0);
+}
+
+/* ---------- navigation ---------- */
+const ICONS = {
+  chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5z"/>',
+  goals: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
+  schedules: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  approvals: '<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/>',
+  library: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  memory: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  notifications: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+};
+const VIEWS = [['chat', 'Chat'], ['goals', 'Goals'],
+  ['schedules', 'Schedules'], ['approvals', 'Approvals'],
+  ['library', 'Library / Files'], ['memory', 'Memory'],
+  ['notifications', 'Notifications'], ['settings', 'Settings']];
+let currentView = 'chat';
+let currentChatId = null;
+let currentChatTitle = 'Rohost';
+
+const nav = $('nav');
+for (const [view, label] of VIEWS) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.dataset.view = view; b.title = label;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+    + ' stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+    + ICONS[view] + '</svg><span class="lbl">' + label + '</span>'
+    + '<span class="badge" id="b-' + view + '"></span>';
+  b.onclick = () => showView(view);
+  nav.appendChild(b);
+}
+function showView(view) {
+  currentView = view;
+  document.querySelectorAll('.view').forEach((el) =>
+    el.classList.toggle('active', el.id === 'view-' + view));
+  nav.querySelectorAll('button').forEach((b) =>
+    b.classList.toggle('active', b.dataset.view === view));
+  $('view-title').textContent = view === 'chat' ? currentChatTitle
+    : (VIEWS.find((v) => v[0] === view) || [])[1] || 'Rohost';
+  if (view === 'settings') { copilotStatus(); loadSettings(); }
+  if (view !== 'chat') refreshState();
+  if (view === 'library') refreshFiles();
+}
+window.showView = showView;
+
+/* collapsible rail */
+function setSidebar(expanded) {
+  document.documentElement.dataset.sidebar = expanded ? 'expanded' : 'collapsed';
+  try { localStorage.setItem('rohost-sidebar',
+    expanded ? 'expanded' : 'collapsed'); } catch (e) {}
+  $('sidebar-toggle').setAttribute('aria-expanded', String(expanded));
+  $('sidebar-toggle').title = (expanded ? 'Collapse' : 'Expand')
+    + ' sidebar (Ctrl+B)';
+}
+$('sidebar-toggle').onclick = () =>
+  setSidebar(document.documentElement.dataset.sidebar !== 'expanded');
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b'
+      && !/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) {
+    e.preventDefault();
+    setSidebar(document.documentElement.dataset.sidebar !== 'expanded');
+  }
+});
+setSidebar(document.documentElement.dataset.sidebar === 'expanded');
+
+/* ---------- version stamp ---------- */
+async function loadVersion() {
+  try {
+    const v = await api('/api/version');
+    const stamp = 'Rohost ' + v.stamp;
+    $('build-stamp').textContent = stamp;
+    $('side-version').textContent = stamp;
+    $('about-version').textContent = v.stamp;
+  } catch (e) {
+    $('build-stamp').textContent = 'Rohost (backend unreachable)';
+  }
+}
+
+/* ---------- state panels ---------- */
+function badge(view, n) {
+  const el = $('b-' + view);
+  if (!el) return;
+  el.textContent = n || '';
+  el.classList.toggle('on', !!n);
+}
+function items(el, list, render, emptyText) {
+  el.innerHTML = list && list.length
+    ? list.map(render).join('')
+    : '<div class="empty">' + esc(emptyText) + '</div>';
+}
+let lastApprovals = [];
+async function refreshState() {
+  let s;
+  try { s = await api('/api/state'); } catch (e) { return; }
+  items($('list-goals'), s.goals, (g) =>
+    '<div class="item"><div class="t">' + esc(g.title) + '</div>'
+    + (g.detail ? '<div class="d">' + esc(g.detail) + '</div>' : '')
+    + '</div>', 'No active goals yet. Tell Rohost what you are working towards.');
+  items($('list-schedules'), s.schedules, (j) =>
+    '<div class="item"><div class="t">' + esc(j.name) + '</div><div class="d">'
+    + esc(j.schedule) + ' · next ' + esc(j.next_run) + '\n' + esc(j.prompt)
+    + '</div></div>', 'Nothing scheduled. Ask Rohost to check something daily.');
+  lastApprovals = s.approvals || [];
+  badge('approvals', lastApprovals.length);
+  items($('list-approvals'), lastApprovals, (a) =>
+    '<div class="item"><div class="t">' + esc(a.action) + '</div><div class="d">'
+    + esc(JSON.stringify(a.payload, null, 1)) + '</div>'
+    + '<div class="row"><button class="btn primary" data-approve="' + a.id
+    + '">Approve</button><button class="btn danger" data-deny="' + a.id
+    + '">Deny</button></div></div>',
+    'Nothing waiting for your permission.');
+  items($('list-memory'), s.memories, (m) =>
+    '<div class="item"><div class="d" style="color:var(--text)">'
+    + esc(m.text) + '</div><div class="meta">' + esc(m.created || '')
+    + '</div></div>', 'Nothing remembered yet.');
+  items($('list-notifications'), s.notifications, (n) =>
+    '<div class="item"><div class="t">' + esc(n.title || 'Update')
+    + '</div><div class="d">' + esc(n.body || '') + '</div>'
+    + '<div class="meta">' + esc(n.created || '') + '</div></div>',
+    'No notifications yet.');
+  badge('notifications', (s.notifications || []).filter((n) => !n.read).length);
+  document.querySelectorAll('[data-approve],[data-deny]').forEach((b) => {
+    b.onclick = () => decideApproval(
+      Number(b.dataset.approve || b.dataset.deny), !!b.dataset.approve);
+  });
+}
+async function decideApproval(id, approve) {
+  try {
+    const r = await post('/api/approve', {id, approve});
+    addMsg('agent', r.reply || (approve ? 'Approved.' : 'Denied.'));
+  } catch (e) { addMsg('agent', 'Could not record that: ' + e.message); }
+  refreshState();
+}
+async function refreshFiles() {
+  try {
+    const d = await api('/api/files');
+    items($('list-library'), d.files, (f) =>
+      '<div class="item"><div class="t">' + esc(f.name) + '</div>'
+      + '<div class="d">' + esc(f.path) + ' · ' + f.size + ' bytes</div></div>',
+      'No files yet. Use the + button in chat to add one.');
+  } catch (e) { /* backend down; version line already says so */ }
+}
+
+/* ---------- saved chats ---------- */
+function whenText(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const today = new Date().toDateString() === d.toDateString();
+  return today ? d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
+    : d.toLocaleDateString([], {day: 'numeric', month: 'short'});
+}
+async function loadChats(restore) {
+  let chats = [];
+  try { chats = (await api('/api/chats')).chats || []; } catch (e) { return; }
+  const list = $('chat-list');
+  list.innerHTML = '';
+  for (const c of chats) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chat-item' + (c.id === currentChatId ? ' active' : '');
+    b.innerHTML = '<span class="t">' + esc(c.title || 'New chat')
+      + '</span><span class="when">' + esc(whenText(c.updated)) + '</span>'
+      + '<span class="del" title="Delete chat">×</span>';
+    b.onclick = (e) => {
+      if (e.target.classList.contains('del')) deleteChat(c.id);
+      else openChat(c.id);
+    };
+    list.appendChild(b);
+  }
+  if (restore && chats.length && currentChatId === null) {
+    openChat(chats[0].id);
+  }
+}
+async function openChat(id) {
+  try {
+    const chat = (await api('/api/chats/' + id)).chat;
+    currentChatId = chat.id;
+    currentChatTitle = chat.title || 'Rohost';
+    clearThread();
+    for (const m of chat.messages || []) {
+      addMsg(m.role === 'user' ? 'me' : 'agent', m.text, {instant: true});
+    }
+    showView('chat');
+    loadChats(false);
+  } catch (e) { addMsg('agent', 'Could not open that chat: ' + e.message); }
+}
+async function deleteChat(id) {
+  if (!confirm('Delete this chat?')) return;
+  try { await api('/api/chats/' + id, {method: 'DELETE'}); } catch (e) {}
+  if (id === currentChatId) newChat();
+  loadChats(false);
+}
+function newChat() {
+  currentChatId = null;
+  currentChatTitle = 'Rohost';
+  clearThread();
+  showView('chat');
+  loadChats(false);
+  $('q').focus();
+}
+$('new-chat').onclick = newChat;
+function clearThread() {
+  document.querySelectorAll('#thread .msg-row').forEach((el) => el.remove());
+  $('welcome').style.display = '';
+}
+
+/* ---------- messages ---------- */
+function scrollChat() {
+  const c = $('chat');
+  c.scrollTop = c.scrollHeight;
+}
+async function copyText(text, btn) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
+  catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch (e2) {}
+    ta.remove();
+  }
+  const label = btn.querySelector('span');
+  if (label) {
+    const old = label.textContent;
+    label.textContent = ok ? 'Copied' : 'Copy failed';
+    btn.classList.toggle('copied', ok);
+    setTimeout(() => { label.textContent = old;
+      btn.classList.remove('copied'); }, 1600);
+  }
+}
+function makeCopyBtn(getText) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'copy-btn'; b.title = 'Copy message';
+  b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+    + ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    + '<rect x="9" y="9" width="12" height="12" rx="2"/>'
+    + '<path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copy</span>';
+  b.onclick = () => copyText(getText(), b);
+  return b;
+}
+/* Render reply text: fenced code blocks get their own Copy code
+   button; everything else is plain text (no HTML injection). */
+function renderRich(el, text) {
+  el.textContent = '';
+  const parts = String(text).split(/```[^\n`]*\n?/);
+  parts.forEach((part, i) => {
+    if (i % 2 === 1) {
+      const pre = document.createElement('pre');
+      const code = part.replace(/\n$/, '');
+      pre.textContent = code;
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'code-copy'; b.textContent = 'Copy code';
+      b.onclick = () => copyText(code,
+        {querySelector: () => b, classList: b.classList});
+      pre.appendChild(b);
+      el.appendChild(pre);
+    } else if (part) {
+      el.appendChild(document.createTextNode(part));
+    }
+  });
+}
+const OPTIONS_RE = /\[\[options:\s*([^\]]+)\]\]\s*$/;
+function splitOptions(text) {
+  const m = String(text).match(OPTIONS_RE);
+  if (!m) return {text, options: []};
+  return {text: text.slice(0, m.index).trimEnd(),
+          options: m[1].split('|').map((s) => s.trim()).filter(Boolean)};
+}
+function appendOptions(col, options) {
+  if (!options.length) return;
+  const row = document.createElement('div');
+  row.className = 'options';
+  for (const opt of options) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'option-btn'; b.textContent = opt;
+    b.onclick = () => {
+      row.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+      b.classList.add('chosen');
+      submitText(opt);
+    };
+    row.appendChild(b);
+  }
+  col.appendChild(row);
+}
+function addMsg(role, text, opts = {}) {
+  $('welcome').style.display = 'none';
+  const {text: clean, options} = role === 'agent'
+    ? splitOptions(text) : {text, options: []};
+  const row = document.createElement('div');
+  row.className = 'msg-row ' + role;
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  renderRich(bubble, clean);
+  row.appendChild(bubble);
+  const actions = document.createElement('div');
+  actions.className = 'msg-actions';
+  actions.appendChild(makeCopyBtn(() => clean));
+  row.appendChild(actions);
+  appendOptions(row, options);
+  $('thread').appendChild(row);
+  scrollChat();
+  return {row, bubble};
+}
+
+/* activity chips: small live "what Rohost is doing" pills */
+const CHIP_RULES = [
+  [/browser|bitbucket|open(ing)? (the )?(page|site|url)|navigat/i, 'Opening browser'],
+  [/test|pytest|unittest/i, 'Running tests'],
+  [/file|read|view|edit|write|creat/i, 'Working on files'],
+  [/shell|command|bash|run(ning)? `/i, 'Running command'],
+  [/memory|remember|recall|goal/i, 'Checking memory'],
+  [/schedul|remind/i, 'Scheduling'],
+  [/search|research|look(ing)? up/i, 'Researching'],
+  [/check|verif|inspect/i, 'Checking'],
+  [/think|plan|reason/i, 'Thinking'],
+  [/approval|permission/i, 'Waiting for your approval'],
+  [/upload|saving file/i, 'Saving file'],
+];
+function chipLabel(activity) {
+  for (const [re, label] of CHIP_RULES) {
+    if (re.test(activity)) return label;
+  }
+  const short = activity.trim().replace(/\s+/g, ' ');
+  return short.length > 42 ? short.slice(0, 42) + '…' : short || 'Working';
+}
+
+let sending = false;
+async function submitText(text) {
+  text = (text || '').trim();
+  if (!text || sending) return;
+  sending = true;
+  showView('chat');
+  addMsg('me', text);
+  setWorking(true);
+
+  const row = document.createElement('div');
+  row.className = 'msg-row agent';
+  const chipsRow = document.createElement('div');
+  chipsRow.className = 'chips-row';
+  const thinking = document.createElement('details');
+  thinking.className = 'thinking'; thinking.open = true;
+  const started = Date.now();
+  thinking.innerHTML = '<summary><span class="spin"></span>'
+    + '<span class="tlabel">Thinking… 0s</span></summary>'
+    + '<div class="lines"></div>';
+  const lines = thinking.querySelector('.lines');
+  const tlabel = thinking.querySelector('.tlabel');
+  const timer = setInterval(() => {
+    tlabel.textContent = 'Thinking… '
+      + Math.round((Date.now() - started) / 1000) + 's';
+  }, 500);
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble'; bubble.style.display = 'none';
+  row.append(chipsRow, thinking, bubble);
+  $('thread').appendChild(row);
+  scrollChat();
+
+  const chips = [];
+  function addChip(activity) {
+    const label = chipLabel(activity);
+    const last = chips[chips.length - 1];
+    if (last && last.label === label && !last.done) return;
+    if (last && !last.done) finishChip(last);
+    const el = document.createElement('span');
+    el.className = 'activity-chip';
+    el.innerHTML = '<span class="spin"></span>' + esc(label);
+    chipsRow.appendChild(el);
+    while (chipsRow.children.length > 6) chipsRow.firstChild.remove();
+    chips.push({label, el, done: false});
+    scrollChat();
+  }
+  function finishChip(chip) {
+    chip.done = true;
+    chip.el.classList.add('done');
+    chip.el.innerHTML = '<span class="tick">✓</span>' + esc(chip.label);
+  }
+  addChip('Thinking');
+
+  let reply = '';
+  let sawChunk = false;
+  try {
+    const resp = await fetch('/api/ask/stream', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, conversation_id: currentChatId}),
+    });
+    if (!resp.ok || !resp.body) throw new Error('HTTP ' + resp.status);
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, {stream: true});
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const frame = buf.slice(0, idx); buf = buf.slice(idx + 2);
+        const line = frame.split('\n').find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; }
+        if (ev.type === 'start' && ev.conversation_id) {
+          currentChatId = ev.conversation_id;
+        } else if (ev.type === 'activity') {
+          lines.textContent += ev.text + '\n';
+          lines.scrollTop = lines.scrollHeight;
+          addChip(ev.text);
+        } else if (ev.type === 'chunk') {
+          if (!sawChunk) { sawChunk = true; bubble.style.display = ''; }
+          reply += ev.text;
+          renderRich(bubble, splitOptions(reply).text);
+          scrollChat();
+        } else if (ev.type === 'done') {
+          reply = ev.reply ?? reply;
+          if (ev.conversation_id) currentChatId = ev.conversation_id;
+          if (ev.chat && ev.chat.title) {
+            currentChatTitle = ev.chat.title;
+            if (currentView === 'chat') $('view-title').textContent = currentChatTitle;
+          }
+        }
+      }
+    }
+  } catch (e) {
+    if (!reply) {
+      reply = 'Something went wrong reaching Rohost (' + e.message
+        + '). Is the backend running? Start everything with `rohost ui`.';
+    }
+  }
+  clearInterval(timer);
+  chips.forEach((c) => { if (!c.done) finishChip(c); });
+  const secs = Math.max(1, Math.round((Date.now() - started) / 1000));
+  tlabel.textContent = 'Thought for ' + secs + 's';
+  thinking.querySelector('.spin')?.remove();
+  thinking.open = false;
+  if (!lines.textContent.trim()) thinking.remove();
+  const {text: clean, options} = splitOptions(reply);
+  bubble.style.display = '';
+  renderRich(bubble, clean);
+  const actions = document.createElement('div');
+  actions.className = 'msg-actions';
+  actions.appendChild(makeCopyBtn(() => clean));
+  row.appendChild(actions);
+  appendOptions(row, options);
+  setWorking(false);
+  sending = false;
+  scrollChat();
+  loadChats(false);
+  refreshState();
+}
+
+/* composer */
+const q = $('q');
+function syncComposer() {
+  q.style.height = 'auto';
+  q.style.height = Math.min(q.scrollHeight, 180) + 'px';
+  $('send').style.display = q.value.trim() ? '' : 'none';
+  $('mic').style.display = q.value.trim() ? 'none' : '';
+}
+q.addEventListener('input', syncComposer);
+q.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    $('composer').requestSubmit();
+  }
+});
+$('composer').onsubmit = (e) => {
+  e.preventDefault();
+  const text = q.value;
+  q.value = ''; syncComposer();
+  submitText(text);
+};
+const SUGGESTIONS = ['What is on my plate today?',
+  'Remember that I prefer short status updates',
+  'Check my goals and tell me the top 3 actions',
+  'Open Bitbucket and check if any PR is waiting on me'];
+for (const s of SUGGESTIONS) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'chip'; b.textContent = s;
+  b.onclick = () => submitText(s);
+  $('chips').appendChild(b);
+}
+
+/* attach + mic */
+$('attach').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0];
+  if (!f) return;
+  setWorking(true);
+  try {
+    const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name),
+      {method: 'POST', body: f});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const saved = (await r.json()).saved;
+    addMsg('agent', 'Saved file ' + f.name + ' to ' + saved
+      + '. Ask me anything about it.');
+    if (currentChatId) {
+      post('/api/chats/' + currentChatId + '/messages',
+        {role: 'assistant', text: 'Saved file ' + f.name}).catch(() => {});
+    }
+    refreshFiles();
+  } catch (e) {
+    addMsg('agent', 'Upload failed: ' + e.message);
+  }
+  setWorking(false);
+  $('file').value = '';
+};
+$('mic').onclick = () => {
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) {
+    addMsg('agent', 'Voice input is not available in this browser.');
+    return;
+  }
+  const rec = new Rec();
+  rec.lang = 'en-IN'; rec.interimResults = false;
+  rec.onresult = (e) => {
+    q.value = e.results[0][0].transcript;
+    syncComposer(); q.focus();
+  };
+  rec.start();
+};
+
+/* ---------- Copilot link status ---------- */
+function paintPill(prefix, s) {
+  const dot = $(prefix + '-dot'), text = $(prefix + '-text'),
+    link = $(prefix + '-link');
+  if (!dot) return;
+  if (s.state === 'linked') {
+    dot.className = 'dot ok';
+    text.textContent = 'Copilot linked'
+      + (s.account ? ' · ' + s.account : '');
+    link.style.display = 'none';
+  } else if (s.state === 'not_linked') {
+    dot.className = 'dot warn';
+    text.textContent = 'Copilot not linked';
+    link.style.display = ''; link.textContent = 'Link';
+  } else {
+    dot.className = 'dot off';
+    text.textContent = 'Copilot not installed';
+    link.style.display = ''; link.textContent = 'Install';
+  }
+  link.onclick = () => showView('settings');
+}
+async function copilotStatus() {
+  try {
+    const s = await api('/api/copilot');
+    paintPill('copilot-pill', s);
+    paintPill('copilot-pill-header', s);
+    $('copilot-hint').textContent = s.hint || '';
+    $('copilot-account').textContent = s.account
+      ? 'Signed in as ' + s.account : '';
+    $('link-copilot').disabled = !s.installed;
+    $('link-copilot').textContent = s.installed
+      ? (s.linked ? 'Re-link Copilot' : 'Link Copilot')
+      : 'Install Copilot first: npm install -g @github/copilot';
+    return s;
+  } catch (e) { return null; }
+}
+let loginPoll = null;
+$('link-copilot').onclick = async () => {
+  const out = $('login-out');
+  out.style.display = ''; out.textContent = 'Starting Copilot sign-in…';
+  try { await post('/api/copilot/login'); }
+  catch (e) { out.textContent = 'Could not start: ' + e.message; return; }
+  clearInterval(loginPoll);
+  loginPoll = setInterval(async () => {
+    try {
+      const d = await api('/api/copilot/login');
+      out.textContent = (d.output || []).join('\n') || 'Waiting…';
+      out.scrollTop = out.scrollHeight;
+      if (!d.running) {
+        clearInterval(loginPoll);
+        copilotStatus();
+      }
+    } catch (e) { clearInterval(loginPoll); }
+  }, 1200);
+};
+
+/* ---------- settings ---------- */
+const PRESETS = [['auto', 'Auto', 'linear-gradient(135deg,#171717 50%,#f7f7f8 50%)'],
+  ['neutral-dark', 'Neutral Dark', '#171717'],
+  ['midnight', 'Midnight', '#0d1424'],
+  ['warm-light', 'Warm Light', '#f6f3ee'],
+  ['clean-light', 'Clean Light', '#ffffff']];
+function applyPreset(name) {
+  document.documentElement.dataset.preset = name;
+  try { localStorage.setItem('rohost-preset', name); } catch (e) {}
+  document.querySelectorAll('.preset').forEach((el) =>
+    el.classList.toggle('active', el.dataset.presetOption === name));
+}
+for (const [name, label, bg] of PRESETS) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'preset'; b.dataset.presetOption = name;
+  b.innerHTML = '<span class="swatch" style="background:' + bg
+    + '"></span>' + label;
+  b.onclick = () => applyPreset(name);
+  $('preset-grid').appendChild(b);
+}
+applyPreset(document.documentElement.dataset.preset || 'neutral-dark');
+$('theme').onclick = () => {
+  const cur = document.documentElement.dataset.preset;
+  applyPreset(cur === 'warm-light' || cur === 'clean-light'
+    ? 'neutral-dark' : 'warm-light');
+};
+
+async function loadSettings() {
+  let s;
+  try { s = await api('/api/settings'); } catch (e) { return; }
+  $('home-current').textContent = s.home || '';
+  if (s.version) $('about-version').textContent = s.version.stamp;
+  const modelSel = $('model-select'), custom = $('model-custom');
+  const known = ['auto', 'default', 'claude-haiku-4.5'];
+  if (known.includes(s.model)) {
+    modelSel.value = s.model; custom.style.display = 'none';
+  } else {
+    modelSel.value = 'custom'; custom.style.display = '';
+    custom.value = s.model || '';
+  }
+  $('effort-select').value = s.effort || 'low';
+  items($('persona-list'), s.persona, (p) =>
+    '<div class="skill-row"><b>' + esc(p.file || p.name) + '</b><span>'
+    + esc(p.description || '') + ' <span class="path">' + esc(p.path || '')
+    + '</span></span></div>', 'Persona files appear after first run.');
+  items($('skills-list'), s.skills, (k) =>
+    '<div class="skill-row"><b>' + esc(k.name) + '</b><span>'
+    + esc(k.description || '') + '</span></div>', 'No skills found.');
+}
+$('model-select').onchange = () => {
+  $('model-custom').style.display =
+    $('model-select').value === 'custom' ? '' : 'none';
+};
+$('save-speed').onclick = async () => {
+  const model = $('model-select').value === 'custom'
+    ? $('model-custom').value.trim() : $('model-select').value;
+  try {
+    await post('/api/settings/model',
+      {model, effort: $('effort-select').value});
+    $('speed-note').textContent = 'Saved.';
+  } catch (e) { $('speed-note').textContent = e.message; }
+};
+$('save-home').onclick = async () => {
+  try {
+    const r = await post('/api/settings/home',
+      {path: $('home-input').value.trim()});
+    $('home-note').textContent = r.error || r.note || 'Saved.';
+    if (!r.error) $('home-current').textContent = r.home;
+  } catch (e) { $('home-note').textContent = e.message; }
+};
+
+/* ---------- live browser panel ---------- */
+let browserOpen = false;
+let browserClosedFor = null;
+let lastBrowserActionCount = 0;
+function setBrowserPanel(open) {
+  browserOpen = open;
+  $('browser-panel').classList.toggle('open', open);
+  $('browser-toggle').setAttribute('aria-expanded', String(open));
+  if (open) refreshBrowser();
+}
+$('browser-toggle').onclick = () => {
+  browserClosedFor = browserOpen ? lastBrowserActionCount : null;
+  setBrowserPanel(!browserOpen);
+};
+$('browser-close').onclick = () => {
+  browserClosedFor = lastBrowserActionCount;
+  setBrowserPanel(false);
+};
+async function refreshBrowser() {
+  let s;
+  try { s = await api('/api/browser/state'); } catch (e) { return; }
+  const actions = s.actions || [];
+  $('browser-dot').className = 'dot ' + (s.active ? 'ok' : 'off');
+  $('bp-dot').className = 'dot ' + (s.active ? 'ok' : 'off');
+  $('bp-title').textContent = s.title || 'No page open yet';
+  $('bp-url').textContent = s.url
+    || "Rohost's browser will appear here when it acts on the web.";
+  $('bp-takeover').textContent = s.takeover ? 'Hand back to Rohost'
+    : 'Take over';
+  $('bp-takeover').disabled = s.installed === false;
+  $('bp-note').textContent = s.error || s.install_hint || (s.takeover
+    ? 'You have control — Rohost is paused.' : '');
+  items($('bp-log'), [...actions].reverse(), (a) =>
+    '<div class="item"><span class="when">' + esc(a.time || a.at || '')
+    + '</span> ' + esc(a.action || a.text || '')
+    + (a.detail ? ' — ' + esc(a.detail) : '') + '</div>',
+    'No browser actions yet.');
+  // auto-open when Rohost starts browsing (unless user just closed it)
+  if (actions.length > lastBrowserActionCount) {
+    if (!browserOpen && browserClosedFor !== actions.length) {
+      setBrowserPanel(true);
+    }
+    lastBrowserActionCount = actions.length;
+  }
+  if (browserOpen && s.active) {
+    const img = $('bp-img');
+    img.src = '/api/browser/screenshot?t=' + Date.now();
+    img.onload = () => { img.style.display = '';
+      $('bp-placeholder').style.display = 'none'; };
+    img.onerror = () => { img.style.display = 'none';
+      $('bp-placeholder').style.display = ''; };
+  }
+}
+$('bp-takeover').onclick = async () => {
+  const taking = $('bp-takeover').textContent === 'Take over';
+  try {
+    await post('/api/browser/takeover', {on: taking});
+  } catch (e) { $('bp-note').textContent = e.message; }
+  refreshBrowser();
+};
+
+/* ---------- init ---------- */
+showView('chat');
+loadVersion();
+copilotStatus();
+refreshState();
+refreshFiles();
+refreshBrowser();
+loadChats(true);
+syncComposer();
+q.focus();
+setInterval(refreshState, 4000);
+setInterval(refreshBrowser, 2000);
+setInterval(copilotStatus, 15000);
+setInterval(() => loadChats(false), 20000);
