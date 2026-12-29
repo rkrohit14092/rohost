@@ -9,7 +9,9 @@ must earn each permission.
 """
 from __future__ import annotations
 
+import codecs
 import os
+import selectors
 import shutil
 import subprocess
 import time
@@ -157,3 +159,110 @@ def run(request: str, memories: list[dict], goals: list[dict],
     log("copilot", f"run finished in {time.monotonic()-started:.1f}s "
                    f"(exit {proc.returncode}, {len(out)} chars)")
     return proc.returncode, out
+
+
+def run_stream(request: str, memories: list[dict], goals: list[dict],
+               timeout: int = 1800):
+    """Run Copilot, yielding output as it arrives.
+
+    Events: {"type": "activity", "text": line} for progress (stderr lines
+    from Copilot, plus synthetic starting/working lines when it is quiet),
+    {"type": "chunk", "text": piece} for reply text from stdout as it is
+    produced, and finally {"type": "done", "code": int, "text": full}
+    where full is the complete reply to save/show. Raises
+    subprocess.TimeoutExpired on timeout, like run().
+    """
+    prompt = build_prompt(request, memories, goals)
+    cmd = build_command(prompt)
+    if not copilot_available():
+        log("copilot", "run skipped — Copilot CLI not installed/linked")
+        yield {"type": "done", "code": 127, "text": INSTALL_HINT}
+        return
+    log("copilot", f"streaming run started (prompt {len(prompt)} chars, "
+                   f"{len(memories or [])} memories, "
+                   f"{len(goals or [])} goals, timeout {timeout}s)")
+    yield {"type": "activity", "text": "Starting Copilot…"}
+    started = time.monotonic()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    sel = selectors.DefaultSelector()
+    decoders = {}
+    for stream, kind in ((proc.stdout, "chunk"), (proc.stderr, "activity")):
+        os.set_blocking(stream.fileno(), False)
+        sel.register(stream, selectors.EVENT_READ, kind)
+        decoders[kind] = codecs.getincrementaldecoder("utf-8")("replace")
+    out_parts: list[str] = []
+    err_parts: list[str] = []
+    err_line = ""
+    last_output = last_heartbeat = time.monotonic()
+    try:
+        while sel.get_map():
+            if time.monotonic() - started > timeout:
+                proc.kill()
+                log("copilot", f"streaming run timed out after "
+                               f"{time.monotonic()-started:.1f}s")
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            events = sel.select(timeout=0.5)
+            now = time.monotonic()
+            if not events:
+                if now - last_output >= 5 and now - last_heartbeat >= 5:
+                    last_heartbeat = now
+                    yield {"type": "activity",
+                           "text": f"Working… {now-started:.0f}s"}
+                if proc.poll() is not None and not sel.get_map():
+                    break
+                continue
+            for key, _mask in events:
+                kind = key.data
+                try:
+                    data = os.read(key.fileobj.fileno(), 4096)
+                except BlockingIOError:
+                    continue
+                if not data:  # EOF on this stream
+                    sel.unregister(key.fileobj)
+                    tail = decoders[kind].decode(b"", final=True)
+                    if kind == "chunk" and tail:
+                        out_parts.append(tail)
+                        yield {"type": "chunk", "text": tail}
+                    elif kind == "activity" and (err_line + tail).strip():
+                        err_parts.append(err_line + tail)
+                        yield {"type": "activity",
+                               "text": (err_line + tail).strip()}
+                        err_line = ""
+                    continue
+                last_output = time.monotonic()
+                text = decoders[kind].decode(data)
+                if not text:
+                    continue
+                if kind == "chunk":
+                    out_parts.append(text)
+                    yield {"type": "chunk", "text": text}
+                else:
+                    err_line += text
+                    while "\n" in err_line:
+                        line, err_line = err_line.split("\n", 1)
+                        if line.strip():
+                            err_parts.append(line)
+                            yield {"type": "activity",
+                                   "text": line.strip()}
+    finally:
+        sel.close()
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+    code = proc.returncode or 0
+    out = "".join(out_parts).strip()
+    if not out:
+        out = "\n".join(err_parts).strip()
+    log("copilot", f"streaming run finished in "
+                   f"{time.monotonic()-started:.1f}s "
+                   f"(exit {code}, {len(out)} chars)")
+    yield {"type": "done", "code": code, "text": out}

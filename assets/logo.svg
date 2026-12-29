@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Rohost logo">
+  <title>Rohost</title>
+  <style>
+    .mark { fill: none; stroke: #17171b; stroke-width: 4.5;
+            stroke-linecap: round; stroke-linejoin: round; }
+    @media (prefers-color-scheme: dark) { .mark { stroke: #f5f5f7; } }
+  </style>
+  <!-- House roof over an R whose stem is the left wall: Rohit + Host -->
+  <path class="mark" d="M11 28 L32 11 L53 28"/>
+  <path class="mark" d="M19 23 V53"/>
+  <path class="mark" d="M45 23 V53"/>
+  <path class="mark" d="M19 31 H33 a7 7 0 0 1 0 14 H19"/>
+  <path class="mark" d="M31 45 L40 53"/>
+</svg>

@@ -11,6 +11,7 @@ and move between machines:
       memory/groups/INDEX.md + <group>.md
       workspace/goals/<slug>/GOAL.md             one workspace per goal
       workspace/user/                            files the user hands over
+      chats/<id>.md                              chat transcripts
       rohost.db                                     SQLite index/cache (rebuildable)
 
 On a VM, mount a persistent volume at ~/.rohost (see docker-compose.yml)
@@ -43,7 +44,7 @@ TEMPLATES = {
 }
 
 DIRS = ["memory/people", "memory/groups", "workspace/goals",
-        "workspace/user", "workspace/your_files"]
+        "workspace/user", "workspace/your_files", "chats"]
 
 
 def init_layout(base: Path | None = None) -> Path:

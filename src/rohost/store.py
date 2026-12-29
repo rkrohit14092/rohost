@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -46,12 +47,25 @@ CREATE TABLE IF NOT EXISTS approvals (
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, schedule_id INTEGER, started TEXT NOT NULL,
     finished TEXT, status TEXT NOT NULL, output TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS conversations (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT 'New chat',
+    created TEXT NOT NULL, updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+    role TEXT NOT NULL, text TEXT NOT NULL, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_conversation
+    ON messages(conversation_id, id);
 """
 
 
 class Store:
     def __init__(self, db_path: Path | None = None):
         self.db_path = db_path or (home() / "rohost.db")
+        # Plain-file transcripts live beside the database, i.e. in the
+        # Rohost home (chats/<id>.md) for the default location.
+        self.base = Path(self.db_path).parent
+        self._chat_lock = threading.RLock()
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
@@ -77,6 +91,122 @@ class Store:
                 "SELECT * FROM memories ORDER BY id DESC LIMIT ?",
                 (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    # -- chat history ---------------------------------------------------
+    # Conversations and messages are durable: SQLite for the UI, plus a
+    # plain Markdown transcript at chats/<id>.md in the Rohost home so
+    # history survives restarts and can be read/backed up as a file.
+    def _transcript_path(self, conversation_id: int) -> Path:
+        return self.base / "chats" / f"{int(conversation_id)}.md"
+
+    def _write_transcript(self, conversation_id: int) -> None:
+        chat = self._conversation_row(conversation_id)
+        if chat is None:
+            return
+        lines = [f"# {chat['title']}", "",
+                 f"- Conversation: {chat['id']}",
+                 f"- Created: {chat['created']}",
+                 f"- Updated: {chat['updated']}", ""]
+        for m in self._message_rows(conversation_id):
+            who = "You" if m["role"] == "user" else "Rohost"
+            lines += [f"## {who} — {m['created']}", "", m["text"], ""]
+        path = self._transcript_path(conversation_id)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(lines), encoding="utf-8")
+        except OSError as e:  # SQLite copy is already saved; never lose it
+            log("chat", f"transcript write failed for #{conversation_id}: {e}")
+
+    def _conversation_row(self, conversation_id) -> dict | None:
+        try:
+            cid = int(conversation_id)
+        except (TypeError, ValueError):
+            return None
+        row = self.conn.execute(
+            "SELECT c.*, COUNT(m.id) AS message_count FROM conversations c "
+            "LEFT JOIN messages m ON m.conversation_id = c.id "
+            "WHERE c.id=? GROUP BY c.id", (cid,)).fetchone()
+        return dict(row) if row else None
+
+    def _message_rows(self, conversation_id: int) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT id, conversation_id, role, text, created FROM messages "
+            "WHERE conversation_id=? ORDER BY id",
+            (int(conversation_id),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def conversation_create(self, title: str = "New chat") -> dict:
+        with self._chat_lock:
+            now = _now().isoformat()
+            cur = self.conn.execute(
+                "INSERT INTO conversations(title,created,updated) "
+                "VALUES(?,?,?)", (title or "New chat", now, now))
+            self.conn.commit()
+            chat = self._conversation_row(cur.lastrowid)
+            self._write_transcript(chat["id"])
+            log("chat", f"conversation #{chat['id']} created")
+            return chat
+
+    def conversation_list(self, limit: int = 50) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT c.*, COUNT(m.id) AS message_count FROM conversations c "
+            "LEFT JOIN messages m ON m.conversation_id = c.id "
+            "GROUP BY c.id ORDER BY c.updated DESC, c.id DESC LIMIT ?",
+            (int(limit),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def conversation_get(self, conversation_id) -> dict | None:
+        chat = self._conversation_row(conversation_id)
+        if chat is None:
+            return None
+        chat["messages"] = self._message_rows(chat["id"])
+        return chat
+
+    def conversation_add_message(self, conversation_id, role: str,
+                                 text: str) -> dict | None:
+        """Save one message; returns it, or None if no such conversation."""
+        role = "user" if role in ("user", "me") else "assistant"
+        text = "" if text is None else str(text)
+        with self._chat_lock:
+            chat = self._conversation_row(conversation_id)
+            if chat is None:
+                return None
+            now = _now().isoformat()
+            cur = self.conn.execute(
+                "INSERT INTO messages(conversation_id,role,text,created) "
+                "VALUES(?,?,?,?)", (chat["id"], role, text, now))
+            title = chat["title"]
+            if role == "user" and title == "New chat" and text.strip():
+                title = " ".join(text.split())[:60]
+            self.conn.execute(
+                "UPDATE conversations SET title=?, updated=? WHERE id=?",
+                (title, now, chat["id"]))
+            self.conn.commit()
+            self._write_transcript(chat["id"])
+            log("chat", f"saved {role} message in conversation "
+                        f"#{chat['id']} ({len(text)} chars)")
+            return {"id": cur.lastrowid, "conversation_id": chat["id"],
+                    "role": role, "text": text, "created": now,
+                    "title": title}
+
+    def conversation_delete(self, conversation_id) -> bool:
+        with self._chat_lock:
+            chat = self._conversation_row(conversation_id)
+            if chat is None:
+                return False
+            self.conn.execute("DELETE FROM messages WHERE conversation_id=?",
+                              (chat["id"],))
+            self.conn.execute("DELETE FROM conversations WHERE id=?",
+                              (chat["id"],))
+            self.conn.commit()
+            try:
+                self._transcript_path(chat["id"]).unlink(missing_ok=True)
+            except OSError as e:
+                log("chat", f"transcript delete failed for "
+                            f"#{chat['id']}: {e}")
+            log("chat", f"conversation #{chat['id']} deleted "
+                        f"({chat['message_count']} messages)")
+            return True
 
     def runs_today(self) -> int:
         from datetime import date

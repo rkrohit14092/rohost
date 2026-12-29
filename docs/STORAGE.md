@@ -14,8 +14,14 @@ a rebuildable index.
   workspace/goals/<slug>/GOAL.md             one workspace per goal
   workspace/goals/<slug>/files/              deliverables for that goal
   workspace/user/                            files the user hands over
+  chats/<id>.md                              chat transcripts
   rohost.db                                     SQLite index (gitignored)
 ```
+
+- Chat history is saved locally: conversations/messages in SQLite for the
+  UI, mirrored as a plain Markdown transcript per conversation in
+  `chats/<id>.md`. Reloading the UI restores the most recent chat; the
+  sidebar lists saved chats and can delete them.
 
 - `rohost remember "..."` appends to `MEMORY.md` **and** today's daily note.
 - `rohost goal add ...` creates the goal workspace on disk.

@@ -1,4 +1,8 @@
-# Rohost 
+<p align="center">
+  <img src="assets/logo.svg" alt="Rohost logo" width="96" height="96">
+</p>
+
+# Rohost
 
 **An open-source personal agent — Copilot is the brain, this repo is the body.**
 

@@ -77,6 +77,16 @@ class WebUiTest(unittest.TestCase):
         self.assertNotIn("GitHub " + "Copilot", PAGE)
         self.assertNotIn("M" + "use", PAGE)
 
+    def test_logo_mark_and_favicon(self):
+        self.assertEqual(PAGE.count('class="logo-mark"'), 2)
+        self.assertIn('rel="icon"', PAGE)
+        self.assertIn("data:image/svg+xml,", PAGE)
+        logo = Path(__file__).resolve().parent.parent / "assets" / "logo.svg"
+        svg = logo.read_text()
+        self.assertIn('viewBox="0 0 64 64"', svg)
+        self.assertIn("prefers-color-scheme: dark", svg)
+        self.assertNotIn("gradient", svg)
+
     def test_sidebar_collapse(self):
         for marker in ('id="sidebar"', 'id="sidebar-toggle"',
                        'aria-controls="sidebar"', "toggleSidebar",

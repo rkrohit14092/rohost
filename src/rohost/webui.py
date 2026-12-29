@@ -15,6 +15,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from . import copilot
 from .fastpath import quick_reply
@@ -25,6 +26,7 @@ from .store import Store
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Rohost — your personal agent</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2714%27%20fill%3D%27%2317171b%27%2F%3E%3Cg%20fill%3D%27none%27%20stroke%3D%27%23f5f5f7%27%20stroke-width%3D%274.5%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M11%2028%20L32%2011%20L53%2028%27%2F%3E%3Cpath%20d%3D%27M19%2023%20V53%27%2F%3E%3Cpath%20d%3D%27M45%2023%20V53%27%2F%3E%3Cpath%20d%3D%27M19%2031%20H33%20a7%207%200%200%201%200%2014%20H19%27%2F%3E%3Cpath%20d%3D%27M31%2045%20L40%2053%27%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script>try{var p=localStorage.getItem('rohost-preset'),
 t=localStorage.getItem('rohost-theme'),
@@ -183,9 +185,9 @@ html[data-sidebar=collapsed] #copilot-pill{justify-content:center;
 html[data-sidebar=collapsed] #copilot-pill .dot{margin:0}
 .brand{display:flex;align-items:center;gap:13px;padding:2px 10px 20px}
 .avatar{width:44px;height:44px;border-radius:15px;flex:0 0 44px;
-  display:grid;place-items:center;color:var(--on-accent);font-weight:750;font-size:20px;
-  background:linear-gradient(135deg,var(--violet),var(--accent) 55%,var(--accent2));
-  box-shadow:0 10px 24px -8px color-mix(in srgb,var(--accent) 55%,transparent),inset 0 1px 0 rgba(255,255,255,.35)}
+  display:grid;place-items:center;color:var(--bg);
+  background:var(--text);box-shadow:var(--shadow)}
+.logo-mark{width:62%;height:62%;display:block}
 .brand h1{font-size:19px;margin:0;letter-spacing:-.03em;font-weight:720}
 .brand .sub{font-size:12.5px;color:var(--muted)}
 .new-chat{width:100%;padding:12px;border:0;border-radius:15px;color:var(--on-accent);
@@ -198,12 +200,27 @@ html[data-sidebar=collapsed] #copilot-pill .dot{margin:0}
 .new-chat:active{transform:scale(.985)}
 .side-label{font-size:10.5px;font-weight:700;letter-spacing:.13em;
   text-transform:uppercase;color:var(--muted);padding:12px 12px 7px;opacity:.85}
-.chat-list{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
-.chat-item{border:0;background:transparent;color:var(--muted);text-align:left;
-  padding:10px 12px;border-radius:12px;font-size:14px;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis;transition:all .2s var(--ease)}
-.chat-item:hover{background:var(--surface2);color:var(--text);transform:translateX(2px)}
-.chat-item.active{background:var(--surface2);color:var(--text);font-weight:600}
+.chat-list{display:flex;flex-direction:column;gap:2px;margin-bottom:6px;
+  max-height:264px;overflow-y:auto}
+.chat-row{display:flex;align-items:center;gap:2px;border-radius:12px;
+  transition:all .2s var(--ease)}
+.chat-row:hover{background:var(--surface2)}
+.chat-row.active{background:var(--surface2)}
+.chat-item{flex:1;min-width:0;border:0;background:transparent;color:var(--muted);
+  text-align:left;padding:9px 4px 9px 12px;border-radius:12px;font-size:14px;
+  transition:color .2s var(--ease)}
+.chat-item .chat-title{display:block;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.chat-item .chat-when{display:block;font-size:11.5px;color:var(--muted);
+  opacity:.8;margin-top:1px}
+.chat-row:hover .chat-item{color:var(--text)}
+.chat-row.active .chat-item{color:var(--text);font-weight:600}
+.chat-del{flex:0 0 auto;border:0;background:transparent;color:var(--muted);
+  width:28px;height:28px;margin-right:4px;border-radius:9px;font-size:15px;
+  line-height:1;opacity:0;transition:all .2s var(--ease)}
+.chat-row:hover .chat-del,.chat-del:focus-visible{opacity:1}
+.chat-del:hover{color:var(--danger);background:var(--accent-soft)}
+.chat-empty{padding:8px 12px;font-size:13px;color:var(--muted)}
 nav{display:flex;flex-direction:column;gap:2px}
 nav button{display:flex;align-items:center;gap:12px;width:100%;position:relative;
   padding:11px 12px;border:0;border-radius:13px;background:transparent;
@@ -266,9 +283,8 @@ header .status{font-size:13px;color:var(--muted)}
   animation:rise .4s var(--ease)}
 .row.me{flex-direction:row-reverse}
 .mini{width:31px;height:31px;border-radius:11px;flex:0 0 31px;display:grid;
-  place-items:center;color:var(--on-accent);font-weight:720;font-size:14px;
-  background:linear-gradient(135deg,var(--violet),var(--accent) 60%,var(--accent2));
-  box-shadow:0 8px 18px -7px color-mix(in srgb,var(--accent) 55%,transparent)}
+  place-items:center;color:var(--bg);font-weight:720;font-size:14px;
+  background:var(--text);box-shadow:var(--shadow)}
 .row.me .mini{background:var(--surface2);color:var(--muted);box-shadow:none;
   border:1px solid var(--border)}
 .msg{max-width:76%;padding:14px 18px;border-radius:22px;white-space:pre-wrap;
@@ -293,6 +309,20 @@ header .status{font-size:13px;color:var(--muted)}
 .chip:hover{border-color:transparent;color:var(--on-accent);transform:translateY(-2px);
   background:linear-gradient(135deg,var(--accent),var(--accent2));
   box-shadow:0 14px 28px -10px color-mix(in srgb,var(--accent) 55%,transparent)}
+.thinking{margin-bottom:9px;border:1px solid var(--border);
+  border-radius:13px;background:var(--surface2);font-size:12.5px;
+  color:var(--muted);overflow:hidden}
+.thinking summary{cursor:pointer;padding:8px 12px;font-weight:620;
+  list-style:none;display:flex;align-items:center;gap:8px}
+.thinking summary::-webkit-details-marker{display:none}
+.thinking summary::before{content:"›";font-size:15px;line-height:1;
+  transition:transform .2s var(--ease)}
+.thinking[open] summary::before{transform:rotate(90deg)}
+.thinking-lines{padding:2px 12px 10px 31px;display:flex;
+  flex-direction:column;gap:3px;max-height:180px;overflow-y:auto;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:12px;white-space:pre-wrap;word-break:break-word}
+.msg-body{white-space:pre-wrap;word-break:break-word}
 .typing{display:inline-flex;gap:5px;padding:7px 3px;align-items:center}
 .typing i{width:8px;height:8px;border-radius:50%;
   background:linear-gradient(135deg,var(--accent),var(--accent2));
@@ -460,13 +490,13 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
 </style></head><body>
 
 <aside id="sidebar">
-  <div class="brand"><div class="avatar">R</div>
+  <div class="brand"><div class="avatar"><svg class="logo-mark" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 28 L32 11 L53 28"/><path d="M19 23 V53"/><path d="M45 23 V53"/><path d="M19 31 H33 a7 7 0 0 1 0 14 H19"/><path d="M31 45 L40 53"/></svg></div>
     <div class="txt"><h1>Rohost</h1><div class="sub">Personal agent</div></div>
   </div>
   <button class="new-chat" id="new-chat" title="New chat">+ <span class="lbl">New chat</span></button>
   <div class="side-label">Chats</div>
   <div class="chat-list" id="chat-list">
-    <button class="chat-item active" type="button">Current conversation</button>
+    <div class="chat-empty">No saved chats yet</div>
   </div>
   <div class="side-label">Workspace</div>
   <nav id="nav">
@@ -518,7 +548,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
   <section class="view active" id="view-chat">
     <div id="chat"><div class="thread" id="thread">
       <div class="welcome" id="welcome">
-        <div class="avatar">R</div>
+        <div class="avatar"><svg class="logo-mark" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 28 L32 11 L53 28"/><path d="M19 23 V53"/><path d="M45 23 V53"/><path d="M19 31 H33 a7 7 0 0 1 0 14 H19"/><path d="M31 45 L40 53"/></svg></div>
         <h3>Hi, I'm Rohost</h3>
         <p>Your personal agent, running on this machine. Give me a task,
            ask a question, or pick a starting point below.</p>
@@ -686,6 +716,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>(
 const thread=$('thread'),chat=$('chat'),q=$('q');
 const shownApprovals=new Set();
 let started=false;
+let currentChatId=null,savedChats=[];
 
 const SUGGESTIONS=[
   'What are my active goals?',
@@ -731,8 +762,95 @@ document.addEventListener('keydown',e=>{
 
 /* chat */
 function scroll(){chat.scrollTop=chat.scrollHeight}
+function hideWelcome(){started=true;const w=$('welcome');
+  if(w)w.style.display='none'}
+function showWelcome(){started=false;const w=$('welcome');
+  if(w)w.style.display=''}
+function clearThread(){
+  thread.querySelectorAll('.row,.approval').forEach(n=>n.remove());
+  shownApprovals.clear();
+}
+/* saved chat history: sidebar list, load, new, delete, restore latest */
+function chatWhen(iso){
+  const d=new Date(iso);if(isNaN(d))return '';
+  const now=new Date(),sameDay=d.toDateString()===now.toDateString();
+  return sameDay?d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+    :d.toLocaleDateString([],{day:'numeric',month:'short'})+' '+
+     d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+}
+function renderChats(){
+  const list=$('chat-list');list.innerHTML='';
+  if(!savedChats.length){
+    list.innerHTML='<div class="chat-empty">No saved chats yet</div>';return}
+  savedChats.forEach(c=>{
+    const row=document.createElement('div');
+    row.className='chat-row'+(c.id===currentChatId?' active':'');
+    const item=document.createElement('button');
+    item.type='button';item.className='chat-item';
+    item.title=c.title||'New chat';
+    const title=document.createElement('span');
+    title.className='chat-title';title.textContent=c.title||'New chat';
+    const when=document.createElement('span');
+    when.className='chat-when';when.textContent=chatWhen(c.updated);
+    item.append(title,when);
+    item.onclick=()=>openChat(c.id);
+    const del=document.createElement('button');
+    del.type='button';del.className='chat-del';del.textContent='×';
+    del.title='Delete chat';del.setAttribute('aria-label','Delete chat');
+    del.onclick=e=>{e.stopPropagation();deleteChat(c.id,c.title)};
+    row.append(item,del);list.appendChild(row);
+  });
+}
+async function loadChats(restoreLatest){
+  try{
+    const r=await(await fetch('/api/chats')).json();
+    savedChats=r.chats||[];renderChats();
+    if(restoreLatest&&currentChatId===null&&!started&&savedChats.length)
+      await openChat(savedChats[0].id);
+  }catch(e){console.error('loadChats',e)}
+}
+async function openChat(id){
+  try{
+    const r=await fetch('/api/chats/'+id);
+    if(!r.ok)return;
+    const c=(await r.json()).chat;if(!c)return;
+    currentChatId=c.id;clearThread();
+    if(c.messages&&c.messages.length){
+      hideWelcome();
+      c.messages.forEach(m=>
+        addMsg(m.text,m.role==='user'?'me':'agent'));
+    }else showWelcome();
+    renderChats();showView('chat');scroll();
+  }catch(e){console.error('openChat',e)}
+}
+async function newChat(){
+  showView('chat');
+  const cur=savedChats.find(c=>c.id===currentChatId);
+  if(cur&&!cur.message_count){clearThread();showWelcome();q.focus();return}
+  try{
+    const r=await(await fetch('/api/chats',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:'{}'})).json();
+    currentChatId=r.chat?r.chat.id:null;
+  }catch(e){currentChatId=null}
+  clearThread();showWelcome();await loadChats();q.focus();
+}
+async function deleteChat(id,title){
+  if(!confirm('Delete "'+(title||'New chat')+'"? '+
+    'Its saved history on this machine will be removed.'))return;
+  try{await fetch('/api/chats/'+id,{method:'DELETE'})}catch(e){}
+  if(id===currentChatId){
+    currentChatId=null;clearThread();showWelcome();
+    await loadChats(true);
+  }else await loadChats();
+}
+async function saveNotice(role,text){
+  if(currentChatId===null)return;
+  try{await fetch('/api/chats/'+currentChatId+'/messages',
+    {method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({role,text})});loadChats()}catch(e){}
+}
 function addMsg(text,who){
-  if(!started){started=true;$('welcome')?.remove()}
+  hideWelcome()
   const row=document.createElement('div');row.className='row '+who;
   row.innerHTML='<div class="mini">'+(who==='me'?'You':'R')+'</div>'+
     '<div class="msg"></div>';
@@ -750,28 +868,105 @@ function addTyping(){
   scroll();return m;
 }
 function stopTyping(m){if(m&&m._timer){clearInterval(m._timer);m._timer=null}}
+function addStreamingMsg(){
+  hideWelcome();
+  const row=document.createElement('div');row.className='row agent';
+  row.innerHTML='<div class="mini">R</div><div class="msg">'+
+    '<details class="thinking" open><summary>'+
+    '<span class="typing"><i></i><i></i><i></i></span>'+
+    '<span class="thinking-label">Thinking… 0s</span></summary>'+
+    '<div class="thinking-lines"></div></details>'+
+    '<div class="msg-body"></div></div>';
+  thread.appendChild(row);scroll();
+  const box=row.querySelector('.thinking'),
+    label=row.querySelector('.thinking-label'),
+    lines=row.querySelector('.thinking-lines'),
+    body=row.querySelector('.msg-body'),t0=Date.now();
+  const timer=setInterval(()=>{label.textContent=
+    'Thinking… '+Math.round((Date.now()-t0)/1000)+'s'},1000);
+  return {
+    activity(text){
+      const line=document.createElement('div');
+      line.textContent=text;lines.appendChild(line);
+      lines.scrollTop=lines.scrollHeight;scroll();
+    },
+    chunk(text){body.textContent+=text;scroll()},
+    finish(reply){
+      clearInterval(timer);
+      if(reply!=null)body.textContent=reply;
+      label.textContent='Thinking / activity';
+      box.querySelector('.typing')?.remove();
+      box.open=false;scroll();
+    },
+    fail(text){this.finish(text)}
+  };
+}
 async function submit(){
   const text=q.value.trim();if(!text)return;
   q.value='';q.style.height='auto';$('send').disabled=true;
-  addMsg(text,'me');const wait=addTyping();
+  addMsg(text,'me');
+  const stream=addStreamingMsg();
+  let sawEvent=false,finished=false;
   try{
     const ctl=new AbortController();
-    const timer=setTimeout(()=>ctl.abort(),120000);
-    let r;
+    const timer=setTimeout(()=>ctl.abort(),600000);
     try{
-      r=await(await fetch('/api/ask',{method:'POST',signal:ctl.signal,
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({text})})).json();
+      const resp=await fetch('/api/ask/stream',{method:'POST',
+        signal:ctl.signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text,conversation_id:currentChatId})});
+      if(!resp.ok||!resp.body||!resp.body.getReader)
+        throw new Error('stream unavailable');
+      const reader=resp.body.getReader(),decoder=new TextDecoder();
+      let buffer='';
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        buffer+=decoder.decode(value,{stream:true});
+        let cut;
+        while((cut=buffer.indexOf('\\n\\n'))>=0){
+          const block=buffer.slice(0,cut);buffer=buffer.slice(cut+2);
+          const line=block.split('\\n').find(l=>l.startsWith('data:'));
+          if(!line)continue;
+          let event;try{event=JSON.parse(line.slice(5))}catch(e){continue}
+          sawEvent=true;
+          if(event.type==='start'&&event.conversation_id)
+            currentChatId=event.conversation_id;
+          else if(event.type==='activity')stream.activity(event.text);
+          else if(event.type==='chunk')stream.chunk(event.text);
+          else if(event.type==='done'){
+            if(event.conversation_id)currentChatId=event.conversation_id;
+            stream.finish(event.reply||'');finished=true;
+          }
+        }
+      }
     }finally{clearTimeout(timer)}
-    stopTyping(wait);
-    wait.textContent=r.reply||'Rohost returned an empty reply. '+
-      'Check Settings: is Copilot linked?';
-  }catch(e){stopTyping(wait);
-    wait.textContent=(e&&e.name==='AbortError')
-      ? 'That took too long and timed out. Copilot may not be linked yet — '+
-        'open Settings and use "Link Copilot", then try again.'
-      : 'Something went wrong reaching Rohost: '+e}
-  $('send').disabled=false;q.focus();scroll();refresh();
+    if(!finished)
+      stream.finish(sawEvent
+        ? 'The reply stream ended early. Your message was saved — '+
+          'reload to see the saved conversation.'
+        : 'Rohost returned an empty reply. '+
+          'Check Settings: is Copilot linked?');
+  }catch(e){
+    if(!sawEvent){
+      /* streaming endpoint unreachable: fall back to plain ask */
+      try{
+        const r=await(await fetch('/api/ask',{method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({text,conversation_id:currentChatId})})).json();
+        if(r.conversation_id)currentChatId=r.conversation_id;
+        stream.finish(r.reply||'Rohost returned an empty reply. '+
+          'Check Settings: is Copilot linked?');
+      }catch(e2){
+        stream.fail('Something went wrong reaching Rohost: '+e2);
+      }
+    }else{
+      stream.fail((e&&e.name==='AbortError')
+        ? 'That took too long and timed out. Copilot may not be linked '+
+          'yet — open Settings and use "Link Copilot", then try again.'
+        : 'Something went wrong reaching Rohost: '+e);
+    }
+  }
+  $('send').disabled=false;q.focus();scroll();refresh();loadChats();
 }
 $('composer').onsubmit=e=>{e.preventDefault();submit()};
 q.addEventListener('keydown',e=>{
@@ -784,6 +979,7 @@ $('attach').onclick=()=>$('file').click();
 $('file').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   addMsg('Attaching '+f.name+'…','me');const wait=addTyping();
+  await saveNotice('user','Attaching '+f.name+'…');
   try{
     await fetch('/api/upload?name='+encodeURIComponent(f.name),
       {method:'POST',body:f});
@@ -791,6 +987,7 @@ $('file').onchange=async e=>{
     wait.textContent='Saved "'+f.name+'" to your local workspace. '+
       'Ask me anything about it.';
   }catch(err){stopTyping(wait);wait.textContent='Upload failed: '+err}
+  saveNotice('assistant',wait.textContent);
   e.target.value='';scroll();
 };
 
@@ -814,7 +1011,8 @@ async function decide(id,approve,card){
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({id,approve})})).json();
     card.remove();shownApprovals.delete(id);
-    addMsg((approve?'Approved. ':'Denied. ')+(r.reply||''),'agent');
+    const note=(approve?'Approved. ':'Denied. ')+(r.reply||'');
+    addMsg(note,'agent');saveNotice('assistant',note);
   }catch(e){addMsg('Could not record that decision: '+e,'agent')}
   refresh();
 }
@@ -858,7 +1056,7 @@ async function refresh(){
   s.approvals.forEach(a=>{
     if(shownApprovals.has(a.id))return;
     shownApprovals.add(a.id);
-    if(!started){started=true;$('welcome')?.remove()}
+    hideWelcome()
     thread.appendChild(approvalCard(a,true));scroll();
   });
 }
@@ -890,13 +1088,8 @@ $('theme').onclick=()=>{
     (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
   applyPreset(cur==='dark'?'warm-light':'neutral-dark');
 };
-/* new chat: clear thread back to welcome */
-$('new-chat').onclick=()=>{
-  document.querySelector('[data-view=chat]').click();
-  thread.querySelectorAll('.row,.approval').forEach(n=>n.remove());
-  if(!$('welcome'))location.reload();
-  started=false;q.focus();
-};
+/* new chat: start a fresh saved conversation */
+$('new-chat').onclick=newChat;
 /* mic: browser speech recognition when available */
 $('mic').onclick=()=>{
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -1079,7 +1272,7 @@ $('bp-takeover').onclick=()=>setTakeover(true);
 $('bp-handback').onclick=()=>setTakeover(false);
 try{browserState()}catch(e){console.error(e)}
 setInterval(()=>{if(!browserOpen)browserState()},5000);
-try{refresh();refreshFiles()}catch(e){console.error(e)}
+try{refresh();refreshFiles();loadChats(true)}catch(e){console.error(e)}
 setInterval(()=>{refresh();refreshFiles()},15000);q.focus();
 </script></body></html>"""
 
@@ -1275,40 +1468,128 @@ def state_payload(store: Store) -> dict:
             "notifications": store.notification_list(10)}
 
 
-def ask(store: Store, text: str) -> str:
+def _reply_events(store: Store, text: str):
+    """Yield activity/chunk events, ending with a done event whose text
+    is the authoritative full reply. Never raises: errors become the
+    reply, so they are shown and saved like any other answer."""
     log("chat", f'ask received: "{snippet(text)}" ({len(text or "")} chars)')
     started = time.monotonic()
     fast = quick_reply(text)
     if fast is not None:
         log("chat", f"fast-path reply in "
                     f"{(time.monotonic()-started)*1000:.0f}ms (no Copilot run)")
-        return fast
+        yield {"type": "chunk", "text": fast}
+        yield {"type": "done", "code": 0, "text": fast}
+        return
     if brain() != "local" and not copilot.copilot_available():
         log("chat", "no reply — Copilot not linked yet")
-        return ("Hi! I'm Rohost, but my brain isn't linked yet. "
-                "Open Settings and click \"Link Copilot\" "
-                "(install first with: npm install -g @github/copilot), "
-                "approve on GitHub, then ask me again.")
+        reply = ("Hi! I'm Rohost, but my brain isn't linked yet. "
+                 "Open Settings and click \"Link Copilot\" "
+                 "(install first with: npm install -g @github/copilot), "
+                 "approve on GitHub, then ask me again.")
+        yield {"type": "activity", "text": "Copilot is not linked yet"}
+        yield {"type": "chunk", "text": reply}
+        yield {"type": "done", "code": 127, "text": reply}
+        return
     memories, goals = store.recall(limit=12), store.goal_list()
-    runner = run_local if brain() == "local" else copilot.run
     try:
-        code, out = runner(text, memories, goals)
+        if brain() == "local":
+            yield {"type": "activity", "text": "Starting local model…"}
+            code, out = run_local(text, memories, goals)
+            if out:
+                yield {"type": "chunk", "text": out}
+            yield {"type": "done", "code": code, "text": out}
+            return
+        done = None
+        for event in copilot.run_stream(text, memories, goals):
+            if event["type"] == "done":
+                done = event
+            else:
+                yield event
+        code, out = (done or {}).get("code", 1), (done or {}).get("text", "")
     except subprocess.TimeoutExpired:
         log("chat", "ask timed out")
-        return ("That took too long and timed out. Copilot may not be "
-                "linked yet — open Settings and use "
-                "\"Link Copilot\", then try again.")
+        reply = ("That took too long and timed out. Copilot may not be "
+                 "linked yet — open Settings and use "
+                 "\"Link Copilot\", then try again.")
+        yield {"type": "chunk", "text": reply}
+        yield {"type": "done", "code": 124, "text": reply}
+        return
     except Exception as e:  # noqa: BLE001
         log("chat", f"ask error: {e}")
-        return f"Something went wrong: {e}"
+        reply = f"Something went wrong: {e}"
+        yield {"type": "chunk", "text": reply}
+        yield {"type": "done", "code": 1, "text": reply}
+        return
     if not (out or "").strip():
         log("chat", f"empty reply (exit {code})")
-        return ("Copilot returned an empty reply (exit "
-                f"{code}). It may not be linked yet — open Settings and "
-                "use \"Link Copilot\", then try again.")
+        reply = ("Copilot returned an empty reply (exit "
+                 f"{code}). It may not be linked yet — open Settings and "
+                 "use \"Link Copilot\", then try again.")
+        yield {"type": "chunk", "text": reply}
+        yield {"type": "done", "code": code, "text": reply}
+        return
     log("chat", f"reply sent ({len(out)} chars) in "
                 f"{time.monotonic()-started:.1f}s total")
-    return out
+    yield {"type": "done", "code": code, "text": out}
+
+
+def _reply_for(store: Store, text: str) -> str:
+    """Generate one reply (fast-path, local brain, or Copilot)."""
+    reply = ""
+    for event in _reply_events(store, text):
+        if event["type"] == "done":
+            reply = event["text"]
+    return reply
+
+
+def chat_ask_stream(store: Store, text: str, conversation_id=None):
+    """Stream one exchange, persisting both sides of it.
+
+    The user message is saved before generating, so it survives even if
+    Copilot times out or errors; the assistant's final full reply —
+    fast-path, streamed, or an error message — is saved at the end.
+    An unknown/missing conversation_id starts a fresh saved conversation.
+    Events: start, activity, chunk, done (with reply + conversation_id).
+    """
+    text = "" if text is None else str(text)
+    chat = store.conversation_get(conversation_id) \
+        if conversation_id is not None else None
+    if chat is None:
+        chat = store.conversation_create()
+    cid = chat["id"]
+    store.conversation_add_message(cid, "user", text)
+    yield {"type": "start", "conversation_id": cid}
+    reply = ""
+    try:
+        for event in _reply_events(store, text):
+            if event["type"] == "done":
+                reply = event["text"]
+            else:
+                yield event
+    except Exception as e:  # noqa: BLE001 — errors are saved too
+        log("chat", f"ask error: {e}")
+        reply = f"Something went wrong: {e}"
+        yield {"type": "chunk", "text": reply}
+    store.conversation_add_message(cid, "assistant", reply)
+    saved = store.conversation_get(cid) or {}
+    yield {"type": "done", "reply": reply, "conversation_id": cid,
+           "chat": {k: saved.get(k) for k in
+                    ("id", "title", "created", "updated", "message_count")}}
+
+
+def chat_ask(store: Store, text: str,
+             conversation_id=None) -> tuple[str, int]:
+    reply, cid = "", None
+    for event in chat_ask_stream(store, text, conversation_id):
+        if event["type"] == "done":
+            reply, cid = event["reply"], event["conversation_id"]
+    return reply, cid
+
+
+def ask(store: Store, text: str, conversation_id=None) -> str:
+    reply, _cid = chat_ask(store, text, conversation_id)
+    return reply
 
 
 def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
@@ -1336,6 +1617,20 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def _json(self, payload: dict, status: int = 200):
+            self._send(json.dumps(payload).encode(),
+                       "application/json", status=status)
+
+        def _chat_route(self):
+            """(conversation_id, tail) for /api/chats/<id>[/tail], else None."""
+            parts = urlparse(self.path).path.strip("/").split("/")
+            if len(parts) >= 3 and parts[:2] == ["api", "chats"]:
+                try:
+                    return int(parts[2]), parts[3:]
+                except ValueError:
+                    return None
+            return None
 
         def do_GET(self):
             if self.path == "/api/files":
@@ -1375,6 +1670,15 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                     self._send(png, "image/png")
                 else:
                     self._send(b"", "image/png", status=204)
+            elif urlparse(self.path).path == "/api/chats":
+                self._json({"chats": store.conversation_list()})
+            elif self._chat_route() is not None:
+                cid, tail = self._chat_route()
+                chat = store.conversation_get(cid) if not tail else None
+                if chat is None:
+                    self._json({"error": "conversation not found"}, 404)
+                else:
+                    self._json({"chat": chat})
             else:
                 self._send(PAGE.encode(), "text/html; charset=utf-8")
 
@@ -1390,13 +1694,47 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             elif self.path == "/api/copilot/login":
                 self._send(json.dumps(start_copilot_login()).encode(),
                            "application/json")
+            elif urlparse(self.path).path == "/api/chats":
+                self._json({"chat": store.conversation_create()})
+            elif (self._chat_route() is not None
+                  and self._chat_route()[1] == ["messages"]):
+                cid, _tail = self._chat_route()
+                saved = store.conversation_add_message(
+                    cid, data.get("role", "assistant"),
+                    data.get("text", ""))
+                if saved is None:
+                    self._json({"error": "conversation not found"}, 404)
+                else:
+                    self._json({"message": saved, "conversation_id": cid})
+            elif self.path == "/api/ask/stream":
+                # Server-sent events: activity + chunk events as Copilot
+                # produces them, then done with the full saved reply.
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                try:
+                    for event in chat_ask_stream(
+                            store, data.get("text", ""),
+                            data.get("conversation_id")):
+                        self.wfile.write(
+                            ("data: " + json.dumps(event) + "\n\n").encode())
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    log("chat", "stream client disconnected")
             elif self.path == "/api/ask":
                 try:
-                    reply = ask(store, data.get("text", ""))
+                    reply, cid = chat_ask(
+                        store, data.get("text", ""),
+                        data.get("conversation_id"))
                 except Exception as e:  # noqa: BLE001
-                    reply = f"Something went wrong: {e}" 
-                self._send(json.dumps({"reply": reply}).encode(),
-                           "application/json")
+                    reply, cid = f"Something went wrong: {e}", None
+                chat = store.conversation_get(cid) if cid else None
+                self._json({"reply": reply, "conversation_id": cid,
+                            "chat": ({k: chat[k] for k in
+                                      ("id", "title", "created", "updated",
+                                       "message_count")} if chat else None)})
             elif self.path == "/api/approve":
                 decided = store.approval_decide(data["id"], bool(data["approve"]))
                 reply = "denied"
@@ -1411,7 +1749,6 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
                 self._send(json.dumps({"reply": reply}).encode(),
                            "application/json")
             elif self.path.startswith("/api/upload"):
-                from urllib.parse import parse_qs, urlparse
                 from .layout import init_layout
                 from .store import home
                 name = parse_qs(urlparse(self.path).query)["name"][0]
@@ -1437,6 +1774,16 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765) -> None:
             else:
                 self.send_response(404)
                 self.end_headers()
+
+        def do_DELETE(self):
+            route = self._chat_route()
+            if route is not None and not route[1]:
+                if store.conversation_delete(route[0]):
+                    self._json({"ok": True, "conversation_id": route[0]})
+                else:
+                    self._json({"error": "conversation not found"}, 404)
+            else:
+                self._json({"error": "not found"}, 404)
 
     log("server", f"Rohost UI: http://{host}:{port} "
                   "(local only, Ctrl-C to stop)")
